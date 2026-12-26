@@ -17,6 +17,11 @@ const MIME_TYPES = {
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
+  '.gltf': 'model/gltf+json',
+  '.glb': 'model/gltf-binary',
+  '.fbx': 'application/octet-stream',
+  '.obj': 'text/plain',
+  '.mtl': 'text/plain',
 };
 
 const server = http.createServer((req, res) => {

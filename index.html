@@ -121,7 +121,57 @@
           <button id="btn-style" type="button">[Tab] Style: CRANE</button>
           <button id="btn-gore" type="button">[N] Gore: STD</button>
           <button id="btn-subtitles" type="button">[U] Subtitles: ON</button>
+          <button id="btn-dev-tools" type="button">[F9] Dev Tools</button>
           <button id="btn-new-mission" type="button">Reset Save</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen-edge Damage Flash -->
+    <div id="damage-flash" class="hidden"></div>
+
+    <!-- Developer Dashboard & Asset Browser (F9) -->
+    <div id="dev-dashboard" class="hidden">
+      <div id="dev-card">
+        <div class="dev-header">
+          <h3>WARSAW DEVELOPER DASHBOARD & ASSET BROWSER</h3>
+          <button id="btn-close-dev" type="button">Close [F9]</button>
+        </div>
+        <div class="dev-grid">
+          <div class="dev-col">
+            <div class="dev-section-title">UNIVERSAL ASSET BROWSER</div>
+            <select id="dev-asset-cat">
+              <option value="ALL">All Categories (118)</option>
+              <option value="NPCs and pedestrians">Characters (.gltf)</option>
+              <option value="Weapons and equipment">Weapons (.fbx)</option>
+              <option value="Buildings and interiors">Buildings (.fbx)</option>
+              <option value="Sound effects and music">Audio (.ogg)</option>
+            </select>
+            <div id="dev-asset-list"></div>
+          </div>
+          <div class="dev-col">
+            <div class="dev-section-title">3D PREVIEW & METADATA</div>
+            <canvas id="dev-preview-canvas" width="260" height="190"></canvas>
+            <div id="dev-asset-meta">Select an asset to inspect 3D mesh, poly count, license, and memory.</div>
+          </div>
+          <div class="dev-col">
+            <div class="dev-section-title">GRAPHICS & BLOOD SETTINGS</div>
+            <div class="dev-row">
+              <label>Preset:</label>
+              <select id="dev-gfx-preset">
+                <option value="Low">Low (Mobile)</option>
+                <option value="Medium">Medium</option>
+                <option value="High" selected>High (PC 60fps)</option>
+                <option value="Ultra">Ultra</option>
+                <option value="Cinematic">Cinematic</option>
+              </select>
+              <button id="dev-blood-btn" type="button">Blood FX: STANDARD</button>
+            </div>
+            <div class="dev-section-title">PERFORMANCE PROFILER</div>
+            <div id="dev-profiler">Loading...</div>
+            <div class="dev-section-title">MODULAR INJURY & DAMAGE EVENTS</div>
+            <div id="dev-injury-log">Healthy</div>
+          </div>
         </div>
       </div>
     </div>

@@ -13,6 +13,10 @@ import { SaveSystem } from './systems/SaveSystem.js';
 import { MissionSystem } from './systems/MissionSystem.js';
 import { ArenaDuelSystem } from './systems/ArenaDuelSystem.js';
 import { NAMED_OPPONENTS } from './systems/MartialArtsRoster.js';
+import { AssetManager } from './systems/AssetManager.js';
+import { GraphicsManager } from './systems/GraphicsManager.js';
+import { InjurySystem } from './systems/InjurySystem.js';
+import { DevDashboard } from './ui/DevDashboard.js';
 import { createAnimatedCharacter } from './entities/Player.js';
 import { HUD } from './ui/HUD.js';
 
@@ -50,6 +54,9 @@ const world = new CostaRicaWorld(scene);
 const audio = new AudioEngine();
 const saveSystem = new SaveSystem();
 const dialogue = new DialogueSystem(audio);
+const assetManager = new AssetManager();
+const graphics = new GraphicsManager(renderer, scene, dirLight);
+const injury = new InjurySystem(scene);
 const player = new Player(scene, audio);
 const traffic = new TrafficSystem(scene, world);
 const peds = new PedestrianSystem(scene, world);
@@ -61,6 +68,22 @@ combat.attachToPlayer(player);
 const arenaDuel = new ArenaDuelSystem(scene, world, audio);
 const mission = new MissionSystem(scene, world, saveSystem, dialogue, audio);
 mission.startNewOrResume(player, combat);
+
+const devDashboard = new DevDashboard({ assetManager, graphics, injury, audio, renderer });
+
+// Initialize Asset Registry and stream real FBX/GLTF showcase assets into Puerto Solís
+assetManager.init().then(async () => {
+  const house = await assetManager.loadModel('buildings_house2');
+  if (house) {
+    house.position.set(18, 0, 44);
+    scene.add(house);
+  }
+  const soldier = await assetManager.loadModel('npcs_character_soldier');
+  if (soldier) {
+    soldier.position.set(-4, 0, 96);
+    scene.add(soldier);
+  }
+});
 
 const hud = new HUD();
 const controlsModal = document.getElementById('controls-modal');
@@ -138,6 +161,11 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyH') {
     controlsModal.classList.toggle('hidden');
+  }
+
+  if (e.code === 'F9') {
+    e.preventDefault();
+    devDashboard.toggle();
   }
 
   if (e.code === 'KeyU') {
@@ -279,6 +307,10 @@ let lastTime = performance.now();
 let fpsSmooth = 60;
 let discoveryToast = null;
 let discoveryTimer = 0;
+let physicsAccumulator = 0;
+const FIXED_DT = 1 / 60;
+const damageFlashEl = document.getElementById('damage-flash');
+let prevPlayerHp = player.health;
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -300,21 +332,28 @@ function animate(now) {
     hemiLight.color.setHex(0xdbeafe);
   }
 
-  const paused = Boolean(dialogue.cutscene) || mission.failed;
+  const paused = Boolean(dialogue.cutscene) || mission.failed || devDashboard.isOpen;
   if (!paused && arenaDuel.active) {
     arenaDuel.update(dt, input, camera, player);
   } else if (!paused) {
-    if (player.vehicle) {
-      player.vehicle.updatePlayerControl(dt, input, world, input.camYaw);
-      if (document.pointerLockElement !== canvas && Math.abs(player.vehicle.speed) > 4) {
-        const desiredCamYaw = player.vehicle.yaw + Math.PI;
-        let diff = desiredCamYaw - input.camYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        input.camYaw += diff * Math.min(1, dt * 1.8);
+    // Fixed-timestep physics accumulator (60 Hz)
+    physicsAccumulator += dt;
+    let substeps = 0;
+    while (physicsAccumulator >= FIXED_DT && substeps < 4) {
+      if (player.vehicle) {
+        player.vehicle.updatePlayerControl(FIXED_DT, input, world, input.camYaw);
+        if (document.pointerLockElement !== canvas && Math.abs(player.vehicle.speed) > 4) {
+          const desiredCamYaw = player.vehicle.yaw + Math.PI;
+          let diff = desiredCamYaw - input.camYaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          input.camYaw += diff * Math.min(1, FIXED_DT * 1.8);
+        }
       }
+      player.update(FIXED_DT, input, input.camYaw, world);
+      physicsAccumulator -= FIXED_DT;
+      substeps++;
     }
-    player.update(dt, input, input.camYaw, world);
 
     const currentWeapon = combat.getCurrentWeapon();
     player.setAimPose(currentWeapon.type !== 'melee');
@@ -322,6 +361,22 @@ function animate(now) {
       combat.tryAttack(player, input.camYaw, input.camPitch, traffic, peds, nemesis, mission);
     }
     combat.update(dt, player, traffic, peds, nemesis, mission);
+
+    // Track damage events in InjurySystem
+    if (player.health < prevPlayerHp) {
+      const dmg = prevPlayerHp - player.health;
+      injury.recordDamage({
+        attackerId: mission.goons.length > 0 ? 'goon_squad' : 'world_hazard',
+        category: 'melee',
+        location: dmg > 15 ? 'legs' : 'torso',
+        intensity: dmg,
+        playerHealth: player.health,
+        hitPos: player.position,
+      });
+    }
+    prevPlayerHp = player.health;
+    injury.update(dt, player.health);
+    damageFlashEl?.classList.toggle('hidden', injury.screenFlashTimer <= 0);
 
     // Check Hidden Discoveries (Murals, Overlooks, Mangrove Shrine, Easter Egg)
     if (discoveryTimer > 0) {
@@ -471,6 +526,7 @@ function animate(now) {
     ammoInfo: combat.getAmmoInfo(),
   });
 
+  devDashboard.updateLivePanels(fpsSmooth);
   renderer.render(scene, camera);
 }
 
