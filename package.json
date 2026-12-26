@@ -1,0 +1,16 @@
+{
+  "name": "warsaw",
+  "version": "1.0.0",
+  "description": "Warsaw — Open-World Action, Costa Rica Campaign & Cinematic Arena Combat in Three.js",
+  "main": "server.mjs",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "keywords": ["threejs", "open-world", "action", "arena-combat", "sandbox"],
+  "author": "Anurag Pathak",
+  "license": "ISC",,
+  "dependencies": {
+    "three": "^0.188.0"
+  }
+}

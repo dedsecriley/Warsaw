@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Warsaw — Open-World Action & Arena Combat</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- GTA-style HUD -->
+  <div id="hud">
+    <!-- Sniper Scope Overlay -->
+    <div id="scope-overlay" class="hidden">
+      <div class="scope-ring">
+        <div class="scope-h"></div>
+        <div class="scope-v"></div>
+      </div>
+      <div id="scope-zoom">ZOOM: 2X [Z / Wheel]</div>
+    </div>
+
+    <!-- Discovery & Reward Toast -->
+    <div id="discovery-toast" class="hidden">
+      <div id="discovery-kind">SECRET CACHE</div>
+      <div id="discovery-title">Highlands Overlook Cache</div>
+      <div id="discovery-clue">...</div>
+    </div>
+
+    <!-- Center Crosshair -->
+    <div id="crosshair" class="hidden">
+      <div class="ch-dot"></div>
+      <div class="ch-hit" id="ch-hit"></div>
+    </div>
+
+    <!-- Top Center Nemesis Boss Bar -->
+    <div id="nemesis-hud" class="hidden">
+      <div class="nemesis-header">
+        <span id="nemesis-rank">NEMESIS • RANK 1</span>
+        <span id="nemesis-name">VINNIE "CHROME" VANCE</span>
+      </div>
+      <div class="nemesis-bar-wrap">
+        <div id="nemesis-hp-bar"></div>
+      </div>
+      <div id="nemesis-trait">Armored Interceptor</div>
+    </div>
+
+    <div id="top-right">
+      <div id="wanted-stars" aria-label="Wanted Level">
+        <span class="star" data-star="1">★</span>
+        <span class="star" data-star="2">★</span>
+        <span class="star" data-star="3">★</span>
+        <span class="star" data-star="4">★</span>
+        <span class="star" data-star="5">★</span>
+      </div>
+      <div id="clock-cash">
+        <span id="hud-time">12:00</span>
+        <span id="hud-cash">$1,250</span>
+      </div>
+      <div id="health-bar-wrap">
+        <div id="health-bar"></div>
+      </div>
+      <div id="police-mode-badge">POLICE: ACTIVE [P]</div>
+      <div id="bribe-prompt" class="hidden">Press <b>B</b> to Bribe Police ($150)</div>
+    </div>
+
+    <div id="bottom-left">
+      <div id="minimap-frame">
+        <canvas id="minimap" width="180" height="180"></canvas>
+        <div id="district-label">DOWNTOWN</div>
+      </div>
+    </div>
+
+    <div id="bottom-right">
+      <div id="radio-hud" class="hidden">
+        <div class="radio-label">RADIO [R]</div>
+        <div id="radio-station">FLASH FM</div>
+        <div id="radio-genre">80s Synthwave</div>
+      </div>
+
+      <div id="vehicle-hud" class="hidden">
+        <div id="vehicle-name">COMET GT</div>
+        <div id="speed-readout"><span id="speed-val">0</span> <small>MPH</small></div>
+        <div id="heli-hint" class="hidden">Space ↑ Ascend &nbsp; C ↓ Descend</div>
+      </div>
+
+      <div id="weapon-hud">
+        <div id="weapon-meta">
+          <span id="weapon-cat">HAND</span>
+          <span id="weapon-idx">1 / 25</span>
+        </div>
+        <div id="weapon-name">FISTS</div>
+        <div id="weapon-ammo">∞</div>
+        <div class="weapon-hint">[Wheel / [ ] / 1-9] Switch &nbsp; [K] Kick &nbsp; [Q] Block</div>
+      </div>
+
+      <div id="interaction-prompt" class="hidden">Press <b>F</b> to Enter Vehicle</div>
+    </div>
+
+    <div id="top-left">
+      <div id="sandbox-stats">
+        <div class="stat-title">MISSION 01 • COSTA RICA</div>
+        <div id="mission-objective">Reach Casa Segura</div>
+        <div id="tutorial-list">
+          <span class="tut-item" id="tut-move">Move [WASD]</span>
+          <span class="tut-item" id="tut-cam">Camera [Mouse]</span>
+          <span class="tut-item" id="tut-sprint">Sprint [Shift]</span>
+          <span class="tut-item" id="tut-interact">Interact [E]</span>
+          <span class="tut-item" id="tut-dodge">Dodge [C]</span>
+        </div>
+        <div class="stat-row">FPS: <span id="stat-fps">60</span> &nbsp;|&nbsp; Cars: <span id="stat-cars">0</span> &nbsp;|&nbsp; NPCs: <span id="stat-peds">0</span></div>
+        <div class="stat-actions">
+          <button id="btn-controls" type="button">[H] Controls</button>
+          <button id="btn-style" type="button">[Tab] Style: CRANE</button>
+          <button id="btn-gore" type="button">[N] Gore: STD</button>
+          <button id="btn-subtitles" type="button">[U] Subtitles: ON</button>
+          <button id="btn-new-mission" type="button">Reset Save</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Arena Duel Fighting-Game HUD -->
+    <div id="arena-hud" class="hidden">
+      <div id="arena-top-bar">
+        <div class="fighter-hud left">
+          <div class="fighter-name-row">
+            <span id="p1-name">WILHELM</span>
+            <span id="p1-style">FLOWING CRANE</span>
+          </div>
+          <div class="arena-hp-wrap"><div id="p1-hp"></div></div>
+          <div class="arena-sub-bars">
+            <div class="arena-stam-wrap"><div id="p1-stam"></div></div>
+            <div class="arena-meter-wrap"><div id="p1-meter"></div></div>
+          </div>
+        </div>
+
+        <div id="arena-center-badge">
+          <div id="arena-location">PUERTO SOLÍS STREET</div>
+          <div id="arena-vs">VS</div>
+        </div>
+
+        <div class="fighter-hud right">
+          <div class="fighter-name-row">
+            <span id="p2-style">IRON TIDE</span>
+            <span id="p2-name">OPPONENT</span>
+          </div>
+          <div class="arena-hp-wrap"><div id="p2-hp"></div></div>
+          <div class="arena-sub-bars">
+            <div class="arena-meter-wrap"><div id="p2-meter"></div></div>
+            <div class="arena-stam-wrap"><div id="p2-stam"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="arena-combo" class="hidden">3 HIT COMBO!</div>
+      <div id="arena-banner" class="hidden">FIGHT!</div>
+
+      <div id="arena-controls-strip">
+        <span><b>A/D</b> Footwork</span>
+        <span><b>J/LMB</b> Light</span>
+        <span><b>K/RMB</b> Heavy</span>
+        <span><b>Q</b> Guard/Counter</span>
+        <span><b>C</b> Dodge</span>
+        <span><b>T</b> Throw</span>
+        <span><b>F</b> Signature (50% Meter)</span>
+        <span><b>X</b> Finisher</span>
+      </div>
+    </div>
+
+    <!-- Skippable Prologue / Epilogue Cutscene Overlay -->
+    <div id="cutscene-overlay" class="hidden">
+      <div id="cutscene-card">
+        <div id="cutscene-title">MISSION 01</div>
+        <div id="cutscene-speaker">WILHELM</div>
+        <div id="cutscene-text">...</div>
+        <div id="cutscene-actions">
+          <button id="btn-cutscene-next" type="button">Continue [Enter]</button>
+          <button id="btn-cutscene-skip" type="button">Skip Scene [Space]</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls Reference Modal -->
+    <div id="controls-modal" class="hidden">
+      <div id="controls-card">
+        <h3>WILHELM CONTROLS</h3>
+        <div class="ctrl-grid">
+          <div><b>WASD</b> Move / Drive</div>
+          <div><b>Mouse</b> Orbit Camera (Click to Lock)</div>
+          <div><b>Shift</b> Sprint</div>
+          <div><b>C</b> Dodge Roll (i-frames)</div>
+          <div><b>E</b> Talk to NPC / Inspect Safehouse</div>
+          <div><b>F</b> Enter / Exit Vehicle</div>
+          <div><b>Left Click / J</b> Attack / Fire</div>
+          <div><b>K</b> Martial Kick (Breaks Guard)</div>
+          <div><b>Q</b> Block / Guard</div>
+          <div><b>1–9 / Wheel</b> Switch 25 Weapons</div>
+          <div><b>R</b> Reload / Car Radio</div>
+          <div><b>P / B</b> Avoid Police / Bribe</div>
+        </div>
+        <button id="btn-close-controls" type="button">Close [H]</button>
+      </div>
+    </div>
+
+    <!-- Mission Failure / Retry Checkpoint Modal -->
+    <div id="retry-overlay" class="hidden">
+      <div id="retry-card">
+        <h2>WILHELM DOWN</h2>
+        <p>You were overwhelmed before securing the safehouse.</p>
+        <button id="btn-retry-checkpoint" type="button">Retry Last Checkpoint</button>
+      </div>
+    </div>
+
+    <div id="dialogue-box" class="hidden">
+      <div id="dialogue-speaker">TOMMY (YOU)</div>
+      <div id="dialogue-text">Outta the way!</div>
+    </div>
+
+    <div id="controls-banner">
+      <span><b>WASD</b> Move/Drive</span>
+      <span><b>Space</b> Jump/Pitch↑</span>
+      <span><b>F</b> Car</span>
+      <span><b>LMB/J</b> Attack/Cannon</span>
+      <span><b>K</b> Kick</span>
+      <span><b>Q</b> Block</span>
+      <span><b>1–9 / Wheel</b> 25 Weapons</span>
+      <span><b>R</b> Reload/Radio</span>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

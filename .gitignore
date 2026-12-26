@@ -1,0 +1,4 @@
+node_modules/
+assets/sounds/OGG/*.sfk
+.DS_Store
+Thumbs.db
