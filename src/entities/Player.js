@@ -1,3 +1,4 @@
+import { updateImpact } from '../systems/ImpactPhysics.js';
 import * as THREE from 'three';
 
 const stripeTextureCache = new Map();
@@ -375,6 +376,8 @@ export class Player {
   update(dt, input, cameraYaw, world) {
     if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
     if (this.invulnerableTimer > 0) this.invulnerableTimer -= dt;
+
+    if (this.impact) return updateImpact(this, dt, world);
 
     if (this.vehicle) {
       this.position.copy(this.vehicle.position);

@@ -1,3 +1,4 @@
+import { resolveVehiclePair, hitByVehicle, updateImpact } from '../src/systems/ImpactPhysics.js';
 import { Player } from '../src/entities/Player.js';
 import { PedestrianSystem } from '../src/systems/PedestrianSystem.js';
 import { WantedSystem } from '../src/systems/WantedSystem.js';
@@ -316,4 +317,70 @@ console.log('PASS: CombatInitiationGate (player-initiated combat, grudge memory 
   assert.equal(peds.peds.filter(p => p.patrol).length, 0);
   delete globalThis.document;
   console.log('PASS: Patrol pair dismounts, respects cover and retaliation gate, stops on police toggle');
+}
+
+{
+  const scene = new THREE.Scene();
+  const world = { resolveCollisions: () => false, getSupportHeight: () => 0 };
+  const a = new Vehicle(scene, 'sedan', 0, 0);
+  const b = new Vehicle(scene, 'sedan', 0, 4, Math.PI);
+  a.speed = b.speed = 12;
+  assert.ok(resolveVehiclePair(a, b, world) > 23);
+  assert.ok(a.speed < 0 && b.speed < 0);
+  const rebound = a.speed;
+  b.position.z -= 0.1;
+  assert.equal(resolveVehiclePair(a, b, world), 0);
+  assert.equal(a.speed, rebound);
+  b.yaw = 0;
+  b.position.set(0, 0, 4);
+  a.position.set(0, 0, 0);
+  a.speed = 18;
+  b.speed = 0;
+  resolveVehiclePair(a, b, world);
+  assert.ok(b.speed > a.speed && a.speed > 0);
+  assert.ok(Math.abs(a.speed + b.speed - 18) < 1e-6);
+  b.position.set(3, 0, 0);
+  a.position.set(0, 0, 0);
+  a.yaw = Math.PI / 2;
+  a.speed = 15;
+  b.speed = 7;
+  resolveVehiclePair(a, b, world);
+  assert.ok(b.slide > 5 && Math.abs(b.speed - 7) < 1e-6);
+  b._integrateMovement(1 / 60, world);
+  assert.ok(b.position.x > 3 && b.position.z > 0);
+  b.slide = 5;
+  b._integrateMovement(1 / 60, { ...world, resolveCollisions(pos) { pos.x -= 0.05; return true; } });
+  assert.ok(b.slide <= 0 && b.speed > 6.9);
+  console.log('PASS: Head-on rebound, separation, momentum transfer, side impacts and wall glancing');
+
+  const traffic = new TrafficSystem(scene, world);
+  traffic.maxAmbient = 0;
+  const ai = new Vehicle(scene, 'sedan', 3.1, 35);
+  ai.driver = 'ai';
+  const parked = new Vehicle(scene, 'sedan', 3.1, 44);
+  traffic.vehicles = [ai, parked];
+  const bystander = { position: new THREE.Vector3(25, 0, 50) };
+  const wanted = new WantedSystem();
+  for (let i = 0; i < 300; i++) traffic.update(1 / 60, bystander, wanted, 0);
+  assert.ok(ai.position.z > 49 && ai.speed > 1, 'AI must pass a stationary obstruction');
+  console.log('PASS: Traffic resumes after encountering a stationary car');
+
+  for (const speed of [5, 18]) {
+    const car = new Vehicle(scene, 'sedan', 0, 0);
+    car.speed = speed;
+    const mesh = new THREE.Group();
+    const rig = Object.fromEntries(['leftArmPivot','rightArmPivot','leftLegPivot','rightLegPivot']
+      .map(name => [name, new THREE.Group()]));
+    const actor = { mesh, rig, position: mesh.position, hp: 70 };
+    actor.position.z = car.spec.length / 2 + 0.1;
+    assert.ok(hitByVehicle(actor, car, world) > 0);
+    assert.equal(actor.impact.hard, speed >= 8);
+    assert.equal(hitByVehicle(actor, car, world), 0);
+    for (let i = 0; i < 12; i++) updateImpact(actor, 1 / 60, world);
+    assert.ok(actor.mesh.rotation.x < -0.2);
+    for (let i = 0; actor.impact && i < 100; i++) updateImpact(actor, 1 / 60, world);
+    assert.ok(!actor.impact && Math.abs(actor.mesh.rotation.x) < 0.001);
+    assert.ok(actor.position.x > car.spec.width / 2);
+  }
+  console.log('PASS: Pedestrian stagger, knockdown, single impact and recovery');
 }

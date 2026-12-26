@@ -1,3 +1,4 @@
+import { hitByVehicle, resolveVehiclePair } from './ImpactPhysics.js';
 import * as THREE from 'three';
 import { Vehicle } from '../entities/Vehicle.js';
 import { HALF_WORLD } from '../world/CostaRicaWorld.js';
@@ -174,14 +175,35 @@ export class TrafficSystem {
         let blocked = false;
         let blockedByPlayer = false;
 
+        // Steer around stationary obstructions, then merge back into the lane.
+        const lane = Math.cos(v.yaw) >= 0 ? 1 : -1;
+        if (v.passing && (!v.passing.mesh.parent || (v.position.z - v.passing.position.z) * lane > 6)) {
+          v.passing = null;
+        }
+        let obstacle = null;
         // 1. Check vehicles ahead in lane
         for (const other of this.vehicles) {
-          if (other === v) continue;
+          if (other === v || other === v.passing || Math.abs(v.position.y - other.position.y) > 2) continue;
           if (this._isObstacleInForwardCone(v, other.position, 12.5, 2.4)) {
+            obstacle = other;
             blocked = true;
             break;
           }
         }
+        if (!v.passing && obstacle && Math.abs(obstacle.speed) < 1 && Math.abs(v.speed) < 1) {
+          v.waitTime = (v.waitTime || 0) + dt;
+          if (v.waitTime > 0.85) {
+            v.passing = obstacle;
+            const clearance = (v.spec.width + obstacle.spec.width) / 2 + 0.95;
+            const side = obstacle.position.x * lane > 1 ? -lane : lane;
+            v.passX = obstacle.position.x + side * clearance;
+            v.waitTime = 0;
+          }
+        } else v.waitTime = 0;
+        const offset = (v.passing ? v.passX : lane * 3.1) - v.position.x;
+        const desiredYaw = Math.atan2(offset, lane * (v.passing ? 3.5 : 9));
+        const turn = Math.atan2(Math.sin(desiredYaw - v.yaw), Math.cos(desiredYaw - v.yaw));
+        v.yaw += THREE.MathUtils.clamp(turn, -dt * 1.4, dt * 1.4);
 
         // 2. Check Wilhelm (player on foot) in forward braking cone -> brake & honk!
         if (!blocked && !player.vehicle && player.position.y < 2.2) {
@@ -213,7 +235,7 @@ export class TrafficSystem {
           this.audio?.playHorn?.();
         }
 
-        const targetSpeed = blocked ? 0 : 11.5;
+        const targetSpeed = blocked ? 0 : v.passing ? 5.5 : 11.5;
         const brakeRate = blocked ? 8.5 : 3.2;
         v.speed += (targetSpeed - v.speed) * Math.min(1, dt * brakeRate);
         v._integrateMovement(dt, this.world);
@@ -230,7 +252,7 @@ export class TrafficSystem {
           v.position.y = Math.max(0, v.position.y - 6 * dt);
           v.mesh.position.y = v.position.y;
         }
-        if (Math.abs(v.speed) > 0.1 || v.position.y > 0.1) {
+        if (Math.hypot(v.speed, v.slide) > 0.1 || v.position.y > 0.1 || Math.abs(v.impactPitch) + Math.abs(v.impactRoll) > 0.001) {
           v._integrateMovement(dt, this.world);
         }
       }
@@ -241,32 +263,22 @@ export class TrafficSystem {
       const a = this.vehicles[i];
       for (let j = i + 1; j < this.vehicles.length; j++) {
         const b = this.vehicles[j];
-        if (Math.abs(a.position.y - b.position.y) > 3.5) continue;
-        const dx = b.position.x - a.position.x;
-        const dz = b.position.z - a.position.z;
-        const dist = Math.hypot(dx, dz);
-        const minDist = a.radius + b.radius;
-        if (dist < minDist && dist > 0.001) {
-          const totalMass = a.mass + b.mass;
-          const shareA = a.disabled ? 0 : b.disabled ? 1 : b.mass / totalMass;
-          const shareB = b.disabled ? 0 : a.disabled ? 1 : a.mass / totalMass;
-          const overlap = minDist - dist;
-          const nx = dx / dist;
-          const nz = dz / dist;
-          a.position.x -= nx * overlap * shareA;
-          a.position.z -= nz * overlap * shareA;
-          b.position.x += nx * overlap * shareB;
-          b.position.z += nz * overlap * shareB;
+        const impact = resolveVehiclePair(a, b, this.world);
+        if (impact > 5 && (a.driver === 'player' || b.driver === 'player')) {
+          onCollision?.(a, b, impact);
+          if (impact > 8 && (a.driver === 'player' ? b : a).isPolice) wantedSystem.reportCrime(1);
+        }
+      }
+    }
 
-          const impact = Math.abs(a.speed - b.speed);
-          if (impact > 5 && (a.driver === 'player' || b.driver === 'player')) {
-            onCollision?.(a, b, impact);
-          }
-          if ((a.driver === 'player' && b.isPolice) || (b.driver === 'player' && a.isPolice)) {
-            if (impact > 8) wantedSystem.reportCrime(1);
-          }
-          a.speed *= 1 - 0.4 * shareA;
-          b.speed *= 1 - 0.4 * shareB;
+    for (const car of this.vehicles) {
+      const hit = hitByVehicle(player, car, this.world);
+      if (hit) this.audio?.playCollision?.(Math.min(2, hit / 12));
+      for (const ped of peds?.peds || []) {
+        const speed = hitByVehicle(ped, car, this.world);
+        if (speed && car.driver === 'player') {
+          wantedSystem.reportCrime(1);
+          this.audio?.playCollision?.(Math.min(2, speed / 12));
         }
       }
     }

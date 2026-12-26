@@ -81,6 +81,12 @@ export function hitByVehicle(actor, car, world) {
     lift: hard ? Math.min(5, speed * 0.25) : 0,
     baseY: actor.position.y
   };
+  // A frontal strike rolls the character off the nearest side of the hood.
+  if (Math.abs(normal.dot(forward)) > 0.65) {
+    const clearance = Math.max(0, halfW + radius + 0.5 - Math.abs(x));
+    actor.impact.velocity.addScaledVector(right, (x < 0 ? -1 : 1) * clearance * 4.5);
+    if (hard) actor.impact.lift = Math.max(5.6, actor.impact.lift);
+  }
   actor.yaw = Math.atan2(-normal.x, -normal.z);
   actor.mesh.rotation.order = 'YXZ';
   actor.mesh.rotation.y = actor.yaw;
@@ -109,6 +115,10 @@ export function updateImpact(actor, dt, world) {
   world.resolveCollisions(actor.position, actor.radius || 0.4, 1.7);
   const fall = THREE.MathUtils.smoothstep(t, 0, 0.24) * (1 - THREE.MathUtils.smoothstep(t, 0.58, 1));
   actor.mesh.position.copy(actor.position);
+  if (hit.hard) {
+    // Imported rigs have a forward offset from their root pivot.
+    actor.mesh.position.y += (actor.animController ? 0.7 : 0.24) * fall;
+  }
   actor.mesh.rotation.x = -(hit.hard ? 1.43 : 0.43) * fall;
   actor.rig.leftArmPivot.rotation.z = -fall;
   actor.rig.rightArmPivot.rotation.z = fall;

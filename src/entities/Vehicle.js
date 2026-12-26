@@ -207,6 +207,10 @@ export class Vehicle {
     this.turretYaw = 0;
     this.speed = 0;
     this.prevSpeed = 0;
+    this.slide = 0;
+    this.impactPitch = 0;
+    this.impactRoll = 0;
+    this.bodyRadius = Math.hypot(this.spec.length, this.spec.width) / 2;
     this.verticalSpeed = 0;
     this.pitch = 0;
     this.lean = 0;
@@ -817,21 +821,37 @@ export class Vehicle {
     this._integrateMovement(dt, world);
   }
 
+  velocityAlong(n) {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    return this.speed * (s * n.x + c * n.z) + this.slide * (c * n.x - s * n.z);
+  }
+
+  applyImpulse(n, deltaSpeed) {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    const along = deltaSpeed * (s * n.x + c * n.z);
+    const across = deltaSpeed * (c * n.x - s * n.z);
+    this.speed += along;
+    this.slide += across;
+    if (!this.isAir && Math.abs(deltaSpeed) > 1) {
+      this.impactPitch = THREE.MathUtils.clamp(this.impactPitch - along * 0.006, -0.1, 0.1);
+      this.impactRoll = THREE.MathUtils.clamp(this.impactRoll + across * 0.009, -0.14, 0.14);
+    }
+  }
+
   _integrateMovement(dt, world) {
-    const vx = Math.sin(this.yaw) * this.speed;
-    const vz = Math.cos(this.yaw) * this.speed;
-    const moveDx = vx * dt;
-    const moveDz = vz * dt;
-    const dist = Math.hypot(moveDx, moveDz);
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const dist = Math.hypot(this.speed, this.slide) * dt;
     const steps = Math.max(1, Math.ceil(dist / Math.max(0.4, this.radius * 0.45)));
-    let hit = false;
     for (let s = 0; s < steps; s++) {
-      this.position.x += moveDx / steps;
-      this.position.z += moveDz / steps;
+      const x = this.position.x += (sin * this.speed + cos * this.slide) * dt / steps;
+      const z = this.position.z += (cos * this.speed - sin * this.slide) * dt / steps;
       if (world.resolveCollisions(this.position, this.radius, this.height)) {
-        hit = true;
+        const normal = new THREE.Vector3(this.position.x - x, 0, this.position.z - z).normalize();
+        const approach = this.velocityAlong(normal);
+        if (approach < 0) this.applyImpulse(normal, -approach * (approach < -4 ? 1.22 : 1));
       }
     }
+    this.slide *= Math.exp(-dt * 3.1);
 
     // 3D gravity & rooftop landing support
     const supportY = world.getSupportHeight(this.position.x, this.position.z, this.position.y, this.radius * 0.6);
@@ -847,14 +867,13 @@ export class Vehicle {
       this.verticalSpeed = 0;
     }
 
-    if (hit) {
-      this.speed *= -0.32;
-    }
 
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
-    this.mesh.rotation.x = this.pitch;
-    this.mesh.rotation.z = this.lean;
+    this.mesh.rotation.x = this.pitch + this.impactPitch;
+    this.mesh.rotation.z = this.lean + this.impactRoll;
+    this.impactPitch *= Math.exp(-dt * 9);
+    this.impactRoll *= Math.exp(-dt * 9);
 
     for (const w of this.wheels) {
       w.rotation.x += this.speed * dt * 1.8;
@@ -982,7 +1001,7 @@ export class Vehicle {
       this.damageStage = 'burning';
       this.damageAge = 0;
       this.disabled = true;
-      this.speed = 0;
+      this.speed = this.slide = 0;
       this.driver = null;
       this._addPlume(true);
     } else if (this.damageStage === 'burning' && this.damageAge >= 3) {

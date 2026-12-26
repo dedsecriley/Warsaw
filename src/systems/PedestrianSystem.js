@@ -1,3 +1,4 @@
+import { updateImpact } from './ImpactPhysics.js';
 import * as THREE from 'three';
 import { HALF_WORLD } from '../world/CostaRicaWorld.js';
 import { createAnimatedCharacter } from '../entities/Player.js';
@@ -294,7 +295,7 @@ export class PedestrianSystem {
     let best = null;
     let bestDist = maxDist;
     for (const p of this.peds) {
-      if (p.exit || p.patrol) continue;
+      if (p.exit || p.patrol || p.impact) continue;
       const d = p.position.distanceTo(pos);
       if (d < bestDist) {
         bestDist = d;
@@ -329,26 +330,21 @@ export class PedestrianSystem {
         continue;
       }
 
+      if (ped.impact) {
+        updateImpact(ped, dt, this.world);
+        if (!ped.impact && ped.hp <= 0) {
+          this.scene.remove(ped.mesh);
+          this.peds.splice(i, 1);
+        }
+        continue;
+      }
       for (const v of traffic.vehicles) {
-        if (v.position.y > 2.5) continue;
-        const vd = ped.position.distanceTo(v.position);
-        if (vd < 2.2 && Math.abs(v.speed) > 6) {
-          if (v.driver === 'player') {
-            wantedSystem.reportCrime(1);
-          }
-          if (!ped.isLocal) {
-            this.scene.remove(ped.mesh);
-            this.peds.splice(i, 1);
-            ped.dead = true;
-            break;
-          }
-        } else if (vd < 9 && Math.abs(v.speed) > 10) {
-          ped.fleeTimer = 3.0;
+        if (v.position.y < 2.5 && Math.abs(v.speed) > 10 && ped.position.distanceTo(v.position) < 9) {
+          ped.fleeTimer = 3;
           ped.talking = false;
           ped.yaw = Math.atan2(ped.position.x - v.position.x, ped.position.z - v.position.z);
         }
       }
-      if (ped.dead) continue;
       if (ped.patrol) {
         this._updateOfficer(ped, dt, player, traffic, wantedSystem, combat);
         continue;

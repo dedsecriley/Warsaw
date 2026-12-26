@@ -288,7 +288,7 @@ window.addEventListener('keydown', (e) => {
     document.getElementById('btn-subtitles').textContent = `[U] Subtitles: ${on ? 'ON' : 'OFF'}`;
   }
 
-  if (player.boarding) return;
+  if (player.boarding || player.impact) return;
 
   // E: Interact (Safehouse props OR talk to nearby NPC)
   if (e.code === 'KeyE' && !player.vehicle) {
@@ -371,7 +371,7 @@ window.addEventListener('keyup', (e) => {
 });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (player.boarding || dialogue.cutscene || mission.failed) return;
+  if (player.impact || player.boarding || dialogue.cutscene || mission.failed) return;
   audio.unlock();
   if (arenaDuel.active) {
     if (e.button === 0) arenaDuel.bufferInput('light');
@@ -409,7 +409,7 @@ function cyclePlayerWeapon(delta) {
 }
 
 window.addEventListener('wheel', (e) => {
-  if (player.boarding || dialogue.cutscene || arenaDuel.active) return;
+  if (player.impact || player.boarding || dialogue.cutscene || arenaDuel.active) return;
   if (combat.scoped) {
     combat.cycleScopeZoom();
     return;
@@ -481,11 +481,7 @@ function animate(now) {
         if (canDriveBy(player.vehicle) && !isDriveByWeapon(combat.getCurrentWeapon())) {
           combat.selectWeapon(WEAPONS.findIndex(isDriveByWeapon));
         }
-        physicsAccumulator -= FIXED_DT;
-        substeps++;
-        continue;
-      }
-      if (player.vehicle) {
+      } else if (player.vehicle) {
         player.vehicle.updatePlayerControl(FIXED_DT, input, world, input.camYaw);
         if (document.pointerLockElement !== canvas && !input.driveAim && Math.abs(player.vehicle.speed) > 4) {
           const desiredCamYaw = player.vehicle.yaw + Math.PI;
@@ -495,14 +491,17 @@ function animate(now) {
           input.camYaw += diff * Math.min(1, FIXED_DT * 1.8);
         }
       }
-      player.update(FIXED_DT, input, input.camYaw, world);
+      traffic.update(FIXED_DT, player, wanted, nightAmount, (a, b, impact) => {
+        audio.playCollision(Math.min(2, impact / 12));
+      }, peds);
+      if (!player.boarding) player.update(FIXED_DT, input, input.camYaw, world);
       physicsAccumulator -= FIXED_DT;
       substeps++;
     }
 
     const currentWeapon = combat.getCurrentWeapon();
-    player.setAimPose(currentWeapon.type !== 'melee');
-    if (!player.boarding && (input.mouseDown || input.keys['KeyJ'])) {
+    if (!player.impact && !player.boarding) player.setAimPose(currentWeapon.type !== 'melee');
+    if (!player.impact && !player.boarding && (input.mouseDown || input.keys['KeyJ'])) {
       combat.tryAttack(player, input.camYaw, input.camPitch, traffic, peds, nemesis, mission);
     }
     combat.update(dt, player, traffic, peds, nemesis, mission);
@@ -547,9 +546,6 @@ function animate(now) {
       }
     }
 
-    traffic.update(dt, player, wanted, nightAmount, (a, b, impact) => {
-      audio.playCollision(Math.min(2, impact / 12));
-    }, peds);
     peds.update(dt, player, traffic, wanted, combat);
     wanted.update(dt, player.position, traffic.vehicles, peds.peds);
     mission.update(dt, player, input, arenaDuel);
@@ -612,7 +608,7 @@ function animate(now) {
     if (nearPed) interactPrompt = `Press E: Talk to ${nearPed.name}`;
   }
 
-  const nearestVehicle = player.vehicle || player.boarding ? null : traffic.findNearestVehicle(player.position, 5.5);
+  const nearestVehicle = player.vehicle || player.boarding || player.impact ? null : traffic.findNearestVehicle(player.position, 5.5);
   hud.update({
     driveSight: canDriveBy(player.vehicle),
     sightY: combat.sightY,
