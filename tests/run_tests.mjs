@@ -76,3 +76,21 @@ for (const f of srcFiles) {
   assert.equal(r.status, 0, `Syntax error in ${f}: ${r.stderr}`);
 }
 console.log(`PASS: ES Module syntax check (${srcFiles.length} files)`);
+
+// 6. Static Relative Import Resolution Guard (src/ and vendor/jsm/)
+const allJsFiles = [...srcFiles, ...walk(path.join(ROOT, 'vendor', 'jsm'))];
+const brokenImports = [];
+for (const f of allJsFiles) {
+  const raw = fs.readFileSync(f, 'utf8');
+  const stripped = raw
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+  for (const m of stripped.matchAll(/(?:import|export)\s+[^'"\n]*from\s+['"](\.[^'"]+)['"]/g)) {
+    const resolved = path.resolve(path.dirname(f), m[1]);
+    if (!fs.existsSync(resolved)) {
+      brokenImports.push(`${path.relative(ROOT, f)} -> ${m[1]}`);
+    }
+  }
+}
+assert.equal(brokenImports.length, 0, `Broken relative imports:\n${brokenImports.join('\n')}`);
+console.log(`PASS: Relative import resolution (${allJsFiles.length} files)`);
