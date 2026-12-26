@@ -43,14 +43,14 @@ export class WantedSystem {
     return Math.min(1, this.evadeTimer / this.evadeDuration);
   }
 
-  update(dt, playerPos, vehicles) {
+  update(dt, playerPos, vehicles, pedestrians = []) {
     if (this.policeDisabled) {
       this.level = 0;
       return;
     }
     if (this.level === 0) return;
 
-    let policeNearby = false;
+    let policeNearby = pedestrians.some(p => p.patrol && p.position.distanceTo(playerPos) < 55);
     for (const v of vehicles) {
       if (v.isPolice && v.driver === 'police') {
         if (v.position.distanceTo(playerPos) < 55) {

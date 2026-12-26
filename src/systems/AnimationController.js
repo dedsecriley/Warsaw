@@ -33,6 +33,24 @@ export class AnimationController {
     }
   }
 
+  // Layer a seated leg pose over the duck clip during the seat transfer.
+  poseSeated(weight) {
+    const forward = new THREE.Vector3(0, 0, 1).transformDirection(this.root.parent.matrixWorld);
+    const down = new THREE.Vector3(0, -1, 0);
+    const align = (bone, target) => {
+      if (!bone) return;
+      const parentRotation = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+      const localTarget = target.clone().applyQuaternion(parentRotation.invert());
+      const current = new THREE.Vector3(0, 1, 0).applyQuaternion(bone.quaternion);
+      const delta = new THREE.Quaternion().setFromUnitVectors(current, localTarget);
+      bone.quaternion.slerp(delta.multiply(bone.quaternion), weight);
+    };
+    for (const side of ['L', 'R']) {
+      align(this.root.getObjectByName('UpperLeg' + side), forward);
+      align(this.root.getObjectByName('LowerLeg' + side), down);
+    }
+  }
+
   has(name) {
     return this.actions.has(name);
   }

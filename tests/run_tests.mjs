@@ -1,3 +1,10 @@
+import { Player } from '../src/entities/Player.js';
+import { PedestrianSystem } from '../src/systems/PedestrianSystem.js';
+import { WantedSystem } from '../src/systems/WantedSystem.js';
+import { TrafficSystem } from '../src/systems/TrafficSystem.js';
+import * as THREE from 'three';
+import { Vehicle } from '../src/entities/Vehicle.js';
+import { CombatSystem, SIGHT_Y } from '../src/systems/CombatSystem.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,3 +165,155 @@ restoredGate.closeGroupGate('nemesis');
 assert.equal(restoredGate.canRetaliate('nemesis'), false);
 assert.equal(restoredGate.hasRivalGrudge('Vinnie Vance'), true);
 console.log('PASS: CombatInitiationGate (player-initiated combat, grudge memory & save/restore)');
+
+// Fire through the occupied car toward a police car at close range.
+{
+  const gate = new CombatInitiationGate();
+  let crimes = 0;
+  const combat = new CombatSystem(new THREE.Scene(), { colliders: [] }, null, null,
+    { reportCrime: n => { crimes += n; } }, null, gate);
+  const car = new Vehicle(combat.scene, 'sedan', 0, 0);
+  const police = new Vehicle(combat.scene, 'police', 0, -8);
+  combat.camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 450);
+  combat.camera.position.set(0, 3, 7);
+  combat.camera.rotation.x = -Math.atan2(2.3, 15) - Math.atan(combat.sightY * Math.tan(Math.PI / 6));
+  const driver = { vehicle: car, position: car.position, yaw: 1 };
+  const fire = () => combat.tryAttack(driver, 0, 0.32, { vehicles: [car, police] }, { peds: [] }, null);
+  fire();
+  assert.equal(police.hp, 120);
+  combat.cycleDriveByWeapon(1);
+  const { mag, weapon } = combat.getAmmoInfo();
+  assert.equal(weapon.category, 'PISTOL');
+  fire();
+  fire();
+  assert.equal(combat.getAmmoInfo().mag, mag - 1);
+  assert.equal(car.hp, 120);
+  assert.equal(driver.yaw, 1);
+  assert.equal(police.hp, 120 - weapon.damage);
+  assert.equal(crimes, 1);
+  assert.ok(gate.canRetaliate('police'));
+  const aim = () => combat._aimDirection(new THREE.Vector3(0.28, 1.38, 0), 60,
+    driver, { vehicles: [car, police] }, { peds: [] }, null, null);
+  const beforeZoom = aim();
+  combat.camera.fov = 48;
+  combat.camera.updateProjectionMatrix();
+  assert.ok(aim().distanceTo(beforeZoom) < 1e-6);
+  combat.cycleDriveByWeapon(-1);
+  assert.equal(combat.getCurrentWeapon().category, 'SMG');
+  combat.cooldown = 0;
+  fire();
+  assert.equal(police.hp, 120 - weapon.damage - combat.getCurrentWeapon().damage);
+  driver.vehicle = { isAir: true };
+  combat.cooldown = 0;
+  fire();
+  assert.equal(crimes, 2);
+  console.log('PASS: Drive-by weapon limits, ammo, cooldown, steering, damage and police response');
+}
+
+{
+  const scene = new THREE.Scene();
+  const combat = new CombatSystem(scene, { colliders: [] }, null, null, { reportCrime() {} });
+  const player = { position: new THREE.Vector3(), cash: 0, triggerAttackAnim() {} };
+  const car = new Vehicle(scene, 'sedan', 0, -42);
+  const traffic = { vehicles: [car] };
+  const peds = { peds: [] };
+  const camera = combat.camera = new THREE.PerspectiveCamera(62, 1.6, 0.1, 450);
+  camera.position.set(0, 4, 7);
+  camera.rotation.x = -Math.atan2(3.3, 49) - Math.atan(SIGHT_Y * Math.tan(31 * Math.PI / 180));
+  combat.cycleDriveByWeapon(1);
+  const fire = () => combat.tryAttack(player, 0, 0.28, traffic, peds, null);
+  // Camera sees over this wall but the shot must stop at it.
+  combat.world.colliders.push({ minX: -1, maxX: 1, minY: 0, maxY: 2, minZ: -2, maxZ: -1 });
+  fire();
+  assert.equal(car.hp, car.maxHp);
+  combat.world.colliders.length = 0;
+  combat.cooldown = 0;
+  fire();
+  assert.equal(car.damageStage, 'dented');
+  assert.equal(car.hp, car.maxHp - combat.getCurrentWeapon().damage);
+  assert.equal(car.rayDistance(new THREE.Vector3(0, 2.5, 0), new THREE.Vector3(0, 0, -1), 60), null);
+  console.log('PASS: On-foot long-range reticle, low cover and near misses above vehicle roof');
+
+  const tick = dt => combat._updateVehicleDamage(dt, player, traffic, peds, null);
+  car.applyDamage(999);
+  tick(0.31);
+  assert.equal(car.damageStage, 'smoking');
+  tick(0.81);
+  assert.equal(car.damageStage, 'burning');
+  assert.ok(car.disabled);
+  tick(2.9);
+  assert.equal(car.damageStage, 'burning');
+  tick(0.11);
+  assert.equal(car.damageStage, 'wreck');
+  assert.equal(car.mesh.children[0].material.color.getHex(), 0x151414);
+  assert.ok(car.mesh.parent);
+  tick(19.9);
+  assert.equal(player.cash, 75);
+  tick(0.11);
+  assert.equal(traffic.vehicles.length, 0);
+  assert.equal(car.mesh.parent, null);
+  console.log('PASS: Dents, smoke, timed fire, single explosion, charred wreck and cleanup');
+}
+
+// The procedural character shirt only needs a drawing surface in Node.
+{
+  const context = { fillRect() {}, save() {}, translate() {}, rotate() {}, restore() {} };
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
+  const scene = new THREE.Scene();
+  const world = { colliders: [], resolveCollisions: () => false };
+  const player = new Player(scene);
+  const traffic = new TrafficSystem(scene, world);
+  traffic.maxAmbient = 0;
+  const peds = new PedestrianSystem(scene, world);
+  peds.maxPeds = 0;
+  const wanted = peds.wanted = new WantedSystem();
+  const gate = peds.combatGate = new CombatInitiationGate();
+  const combat = new CombatSystem(scene, world, null, null, wanted, null, gate);
+  const car = new Vehicle(scene, 'sedan', 0, 0);
+  car.driver = 'ai';
+  player.position.set(-2, 0, 0);
+  peds.disembark(car);
+  const driver = peds.peds.at(-1);
+  player.beginBoarding(car);
+  for (let i = 0; i < 46; i++) {
+    player.updateBoarding(1 / 60);
+    peds.update(1 / 60, player, traffic, wanted, combat);
+  }
+  assert.ok(!driver.exit && driver.fleeTimer > 0);
+  assert.equal(player.vehicle, null);
+  assert.equal(car.driver, 'boarding');
+  for (let i = 0; i < 60 && player.boarding; i++) player.updateBoarding(1 / 60);
+  assert.equal(player.vehicle, car);
+  assert.equal(car.driver, 'player');
+  player.exitVehicle();
+  player.position.set(0, 0, 10);
+  console.log('PASS: Civilian gets out and flees before player takes control');
+
+  const patrol = new Vehicle(scene, 'police', 0, 0);
+  traffic.vehicles = [patrol];
+  patrol.driver = 'police';
+  wanted.level = 1;
+  const tick = () => {
+    traffic.update(0.05, player, wanted, 0, null, peds);
+    peds.update(0.05, player, traffic, wanted, combat);
+  };
+  for (let i = 0; i < 60; i++) tick();
+  const officers = peds.peds.filter(p => p.patrol);
+  assert.equal(officers.length, 2);
+  assert.equal(traffic.vehicles.length, 1);
+  assert.equal(patrol.driver, null);
+  assert.equal(player.health, 100);
+  peds.damagePed(peds.peds.indexOf(officers[0]), 5, null, player);
+  assert.ok(gate.canRetaliate('police'));
+  world.colliders.push({ minX: -8, maxX: 8, minY: 0, maxY: 4, minZ: 6, maxZ: 7 });
+  for (let i = 0; i < 40; i++) tick();
+  assert.equal(player.health, 100);
+  world.colliders.length = 0;
+  for (let i = 0; i < 50; i++) tick();
+  assert.ok(player.health < 100);
+  wanted.toggleAvoidPolice();
+  tick();
+  assert.equal(peds.peds.filter(p => p.patrol).length, 0);
+  delete globalThis.document;
+  console.log('PASS: Patrol pair dismounts, respects cover and retaliation gate, stops on police toggle');
+}

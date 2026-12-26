@@ -83,7 +83,7 @@ export class TrafficSystem {
     let best = null;
     let bestDist = maxDist;
     for (const v of this.vehicles) {
-      if (v.driver === 'player') continue;
+      if (v.disabled || v.driver === 'player') continue;
       const d = Math.hypot(v.position.x - pos.x, v.position.z - pos.z);
       const dy = Math.abs(v.position.y - pos.y);
       if (d < bestDist && dy < 3.5) {
@@ -116,7 +116,8 @@ export class TrafficSystem {
     }
 
     const wantedLevel = wantedSystem.level;
-    const policeCount = this.vehicles.filter((v) => v.driver === 'police').length;
+    const patrols = new Set((peds?.peds || []).filter(p => p.patrol).map(p => p.patrol));
+    const policeCount = patrols.size + this.vehicles.filter(v => v.driver === 'police').length;
     const desiredPolice = wantedLevel === 0 ? 0 : Math.min(this.maxPolice, wantedLevel);
     if (policeCount < desiredPolice) {
       this._spawnPoliceCar(playerPos);
@@ -124,6 +125,14 @@ export class TrafficSystem {
 
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
+      if (v.exitTime > 0) v.exitTime -= dt;
+      if (v.driver === 'boarding') continue;
+      if (v.deployed && !v.driver && !patrols.has(v) && !v.disabled && v.position.distanceTo(playerPos) > 85) {
+        v.dispose();
+        this.vehicles.splice(i, 1);
+        continue;
+      }
+      if (v.disabled || v.hp <= v.maxHp * 0.15) continue;
       v.setNightMode(nightAmount);
       if (v.hornCooldown > 0) v.hornCooldown -= dt;
 
@@ -142,6 +151,10 @@ export class TrafficSystem {
       if (v.driver === 'police') {
         const pursuing = wantedLevel > 0;
         v.setSirenActive(pursuing, dt);
+        if (peds && pursuing && distToPlayer < 14 && Math.abs(v.speed) < 6) {
+          peds.disembark(v);
+          continue;
+        }
         if (pursuing) {
           const dx = playerPos.x - v.position.x;
           const dz = playerPos.z - v.position.z;
@@ -235,8 +248,8 @@ export class TrafficSystem {
         const minDist = a.radius + b.radius;
         if (dist < minDist && dist > 0.001) {
           const totalMass = a.mass + b.mass;
-          const shareA = b.mass / totalMass;
-          const shareB = a.mass / totalMass;
+          const shareA = a.disabled ? 0 : b.disabled ? 1 : b.mass / totalMass;
+          const shareB = b.disabled ? 0 : a.disabled ? 1 : a.mass / totalMass;
           const overlap = minDist - dist;
           const nx = dx / dist;
           const nz = dz / dist;

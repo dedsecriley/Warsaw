@@ -8,18 +8,16 @@ import { DayNightSystem } from './systems/DayNightSystem.js';
 import { AudioEngine } from './systems/AudioEngine.js';
 import { DialogueSystem } from './systems/DialogueSystem.js';
 import { NemesisSystem } from './systems/NemesisSystem.js';
-import { CombatSystem, QUICK_SLOTS } from './systems/CombatSystem.js';
+import { CombatSystem, QUICK_SLOTS, WEAPONS, canDriveBy, isDriveByWeapon } from './systems/CombatSystem.js';
 import { SaveSystem } from './systems/SaveSystem.js';
 import { MissionSystem } from './systems/MissionSystem.js';
 import { ArenaDuelSystem } from './systems/ArenaDuelSystem.js';
 import { CombatInitiationGate } from './systems/CombatInitiationGate.js';
-import { NAMED_OPPONENTS } from './systems/MartialArtsRoster.js';
 import { AssetManager } from './systems/AssetManager.js';
 import { GraphicsManager } from './systems/GraphicsManager.js';
 import { InjurySystem } from './systems/InjurySystem.js';
 import { CinematicSequencer } from './systems/CinematicSequencer.js';
 import { DevDashboard } from './ui/DevDashboard.js';
-import { createAnimatedCharacter } from './entities/Player.js';
 import { HUD } from './ui/HUD.js';
 
 const canvas = document.getElementById('game-canvas');
@@ -67,6 +65,9 @@ const combatGate = new CombatInitiationGate();
 const dayNight = new DayNightSystem(scene, dirLight, hemiLight);
 const nemesis = new NemesisSystem(scene, world, dialogue, audio, combatGate);
 const combat = new CombatSystem(scene, world, audio, dialogue, wanted, assetManager, combatGate);
+combat.camera = camera;
+peds.combatGate = combatGate;
+peds.wanted = wanted;
 combat.attachToPlayer(player);
 const arenaDuel = new ArenaDuelSystem(scene, world, audio);
 const cinematic = new CinematicSequencer();
@@ -218,8 +219,9 @@ document.getElementById('btn-new-mission').addEventListener('click', () => {
 const input = {
   keys: {},
   mouseDown: false,
+  driveAim: false,
   camYaw: 0,
-  camPitch: 0.32,
+  camPitch: 0.28,
 };
 
 window.addEventListener('keydown', (e) => {
@@ -286,6 +288,8 @@ window.addEventListener('keydown', (e) => {
     document.getElementById('btn-subtitles').textContent = `[U] Subtitles: ${on ? 'ON' : 'OFF'}`;
   }
 
+  if (player.boarding) return;
+
   // E: Interact (Safehouse props OR talk to nearby NPC)
   if (e.code === 'KeyE' && !player.vehicle) {
     const usedSafehouse = mission.handleInteract(player, combat);
@@ -301,9 +305,10 @@ window.addEventListener('keydown', (e) => {
   }
 
   // F: Enter / Exit Vehicle (unlocked in Free Exploration, or anytime near starter vehicles)
-  if (e.code === 'KeyF') {
+  if (e.code === 'KeyF' && !e.repeat) {
     if (player.vehicle) {
       player.exitVehicle();
+      input.driveAim = false;
       audio.playCarDoor(false);
     } else {
       const nearest = traffic.findNearestVehicle(player.position, 6.0);
@@ -312,8 +317,9 @@ window.addEventListener('keydown', (e) => {
         if (nearest.driver === 'ai' || nearest.driver === 'police') {
           wanted.reportCrime(nearest.isPolice ? 2 : 1);
         }
-        nearest.driver = 'player';
-        player.enterVehicle(nearest);
+        peds.disembark(nearest);
+        player.beginBoarding(nearest);
+        combat.exitScope();
       }
     }
   }
@@ -321,11 +327,14 @@ window.addEventListener('keydown', (e) => {
   if (e.code.startsWith('Digit')) {
     const num = Number(e.code.slice(5));
     if (num >= 1 && num <= QUICK_SLOTS.length) {
-      combat.selectWeapon(QUICK_SLOTS[num - 1]);
+      const index = QUICK_SLOTS[num - 1];
+      if (!player.vehicle || (canDriveBy(player.vehicle) && isDriveByWeapon(WEAPONS[index]))) {
+        combat.selectWeapon(index);
+      }
     }
   }
-  if (e.code === 'BracketLeft') combat.cycleWeapon(-1);
-  if (e.code === 'BracketRight') combat.cycleWeapon(1);
+  if (e.code === 'BracketLeft') cyclePlayerWeapon(-1);
+  if (e.code === 'BracketRight') cyclePlayerWeapon(1);
 
   if (e.code === 'KeyK') {
     combat.performQuickKick(player, traffic, peds, nemesis, mission);
@@ -362,11 +371,15 @@ window.addEventListener('keyup', (e) => {
 });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (dialogue.cutscene || mission.failed) return;
+  if (player.boarding || dialogue.cutscene || mission.failed) return;
   audio.unlock();
   if (arenaDuel.active) {
     if (e.button === 0) arenaDuel.bufferInput('light');
     else if (e.button === 2) arenaDuel.bufferInput('heavy');
+    return;
+  }
+  if (e.button === 2 && canDriveBy(player.vehicle)) {
+    input.driveAim = true;
     return;
   }
   if (e.button === 2 && !player.vehicle) {
@@ -386,26 +399,32 @@ canvas.addEventListener('mousedown', (e) => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mouseup', (e) => {
+  if (e.button === 2) input.driveAim = false;
   if (e.button === 0) input.mouseDown = false;
 });
 
+function cyclePlayerWeapon(delta) {
+  if (!player.vehicle) combat.cycleWeapon(delta);
+  else if (canDriveBy(player.vehicle)) combat.cycleDriveByWeapon(delta);
+}
+
 window.addEventListener('wheel', (e) => {
-  if (player.vehicle || dialogue.cutscene || arenaDuel.active) return;
+  if (player.boarding || dialogue.cutscene || arenaDuel.active) return;
   if (combat.scoped) {
     combat.cycleScopeZoom();
     return;
   }
-  combat.cycleWeapon(e.deltaY > 0 ? 1 : -1);
+  cyclePlayerWeapon(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
 
 window.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement === canvas || e.buttons === 2) {
+  if (document.pointerLockElement === canvas || (e.buttons & 2)) {
     if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) {
       mission.tutorials.camera = true;
     }
     const sens = combat.scoped ? (combat.scopeZoom === 4 ? 0.0009 : 0.0016) : 0.0032;
     input.camYaw -= e.movementX * sens;
-    input.camPitch = THREE.MathUtils.clamp(input.camPitch + e.movementY * (sens * 0.78), 0.08, 1.15);
+    input.camPitch = THREE.MathUtils.clamp(input.camPitch + e.movementY * (sens * 0.78), -0.09, 1.15);
   }
 });
 
@@ -457,9 +476,18 @@ function animate(now) {
     physicsAccumulator += dt;
     let substeps = 0;
     while (physicsAccumulator >= FIXED_DT && substeps < 4) {
+      if (player.boarding) {
+        player.updateBoarding(FIXED_DT);
+        if (canDriveBy(player.vehicle) && !isDriveByWeapon(combat.getCurrentWeapon())) {
+          combat.selectWeapon(WEAPONS.findIndex(isDriveByWeapon));
+        }
+        physicsAccumulator -= FIXED_DT;
+        substeps++;
+        continue;
+      }
       if (player.vehicle) {
         player.vehicle.updatePlayerControl(FIXED_DT, input, world, input.camYaw);
-        if (document.pointerLockElement !== canvas && Math.abs(player.vehicle.speed) > 4) {
+        if (document.pointerLockElement !== canvas && !input.driveAim && Math.abs(player.vehicle.speed) > 4) {
           const desiredCamYaw = player.vehicle.yaw + Math.PI;
           let diff = desiredCamYaw - input.camYaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
@@ -474,10 +502,11 @@ function animate(now) {
 
     const currentWeapon = combat.getCurrentWeapon();
     player.setAimPose(currentWeapon.type !== 'melee');
-    if (input.mouseDown || input.keys['KeyJ']) {
+    if (!player.boarding && (input.mouseDown || input.keys['KeyJ'])) {
       combat.tryAttack(player, input.camYaw, input.camPitch, traffic, peds, nemesis, mission);
     }
     combat.update(dt, player, traffic, peds, nemesis, mission);
+    if (!player.vehicle) input.driveAim = false;
 
     // Track damage events in InjurySystem
     if (player.health < prevPlayerHp) {
@@ -521,55 +550,11 @@ function animate(now) {
     traffic.update(dt, player, wanted, nightAmount, (a, b, impact) => {
       audio.playCollision(Math.min(2, impact / 12));
     }, peds);
-    peds.update(dt, player, traffic, wanted);
-    wanted.update(dt, player.position, traffic.vehicles);
+    peds.update(dt, player, traffic, wanted, combat);
+    wanted.update(dt, player.position, traffic.vehicles, peds.peds);
     mission.update(dt, player, input, arenaDuel);
 
-    // Police Officer In-Place Arrest/Duel Trigger ONLY when Wilhelm has deliberately attacked police (combatGate open)
-    if (wanted.level > 0 && !wanted.policeDisabled && combatGate.canRetaliate('police') && !player.vehicle && !arenaDuel.active) {
-      const copCar = traffic.vehicles.find(
-        (v) => v.isPolice && v.driver === 'police' && v.position.distanceTo(player.position) < 9.5
-      );
-      if (copCar) {
-        const prof = NAMED_OPPONENTS.policeOfficer;
-        const oppRig = createAnimatedCharacter({
-          shirtColor: prof.shirt,
-          stripeColor: prof.stripe,
-          stripeStyle: 'vertical',
-          hasCap: true,
-          scale: 1.05,
-        });
-        scene.add(oppRig.group);
-        // Upgrade Oficial Calderón to a rigged 43-bone glTF fighter seamlessly
-        assetManager.loadSkinnedCharacter('npcs_character_enemy', 1.88).then((rigData) => {
-          if (!rigData || !arenaDuel.active) return;
-          for (const ch of oppRig.group.children) ch.visible = false;
-          rigData.root.traverse((o) => { if (o.name === 'Shotgun') o.visible = false; });
-          oppRig.group.add(rigData.root);
-          if (arenaDuel.p2) arenaDuel.p2.animController = rigData.controller;
-        });
-        arenaDuel.startDuel({
-          player,
-          opponentRig: oppRig,
-          opponentProfile: prof,
-          originPos: player.position,
-          onComplete: ({ outcome, playerHp, savedPos }) => {
-            scene.remove(oppRig.group);
-            player.position.copy(savedPos);
-            if (outcome === 'arrested') {
-              player.health = 100;
-              player.cash = Math.max(0, player.cash - 100);
-              wanted.level = 0;
-              wanted.crimeScore = 0;
-              player.position.set(0, 0, 92);
-            } else {
-              player.health = playerHp;
-              wanted.level = Math.max(0, wanted.level - 1);
-            }
-          },
-        });
-      }
-    }
+    if (!wanted.level) combatGate.closeGroupGate('police');
 
     // Nemesis NPCs appear during Free Exploration after Mission 01!
     if (mission.freeExploreUnlocked && !arenaDuel.active) {
@@ -592,7 +577,7 @@ function animate(now) {
 
   // Camera follow rig (only in exploration mode; ArenaDuelSystem & CinematicSequencer own camera when active)
   if (!arenaDuel.active && !cinematic.active) {
-    const targetFov = combat.scoped && !player.vehicle ? (combat.scopeZoom === 4 ? 18 : 30) : 62;
+    const targetFov = input.driveAim && canDriveBy(player.vehicle) ? 48 : combat.scoped && !player.vehicle ? (combat.scopeZoom === 4 ? 18 : 30) : 62;
     if (Math.abs(camera.fov - targetFov) > 0.2) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 14));
       camera.updateProjectionMatrix();
@@ -627,8 +612,10 @@ function animate(now) {
     if (nearPed) interactPrompt = `Press E: Talk to ${nearPed.name}`;
   }
 
-  const nearestVehicle = player.vehicle ? null : traffic.findNearestVehicle(player.position, 5.5);
+  const nearestVehicle = player.vehicle || player.boarding ? null : traffic.findNearestVehicle(player.position, 5.5);
   hud.update({
+    driveSight: canDriveBy(player.vehicle),
+    sightY: combat.sightY,
     player,
     wantedLevel: wanted.level,
     policeDisabled: wanted.policeDisabled,

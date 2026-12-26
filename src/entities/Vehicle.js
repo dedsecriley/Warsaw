@@ -225,6 +225,12 @@ export class Vehicle {
     this.hp = this.isTank ? 600 : this.type === 'truck' ? 240 : 120;
     this.cannonCooldown = 0;
 
+    this.maxHp = this.hp;
+    this.damageStage = 'normal';
+    this.damageAge = 0;
+    this.disabled = false;
+    this.damageResources = new Set();
+    this.plume = [];
     this.mesh = this._createMesh();
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
@@ -232,7 +238,7 @@ export class Vehicle {
   }
 
   attachGlbModel(model) {
-    if (!model) return;
+    if (!model || this.damageStage !== 'normal' || !this.mesh.parent) return;
     for (const child of this.mesh.children) {
       child.visible = false;
     }
@@ -891,7 +897,118 @@ export class Vehicle {
     }
   }
 
+  rayDistance(origin, direction, range) {
+    const ray = new THREE.Raycaster(origin, direction, 0, range);
+    // Broad phase before testing triangles on streamed models.
+    if (ray.ray.distanceSqToPoint(this.position) > (this.radius * 2 + this.height) ** 2) return null;
+    this.mesh.updateMatrixWorld();
+    const hits = [];
+    this.mesh.traverseVisible(part => {
+      if (part.isMesh && !part.userData.exhaustFX) part.raycast(ray, hits);
+    });
+    return hits.length ? Math.min(...hits.map(hit => hit.distance)) : null;
+  }
+
+  applyDamage(amount) {
+    if (this.disabled) return;
+    this.hp = Math.max(0, this.hp - amount);
+    if (this.damageStage === 'normal' && this.hp < this.maxHp) {
+      this.damageStage = 'dented';
+      this.damageAge = 0;
+      this._crumple(false);
+    }
+  }
+
+  _crumple(burnt) {
+    // Work in vehicle coordinates so imported parts deform together.
+    this.mesh.updateMatrixWorld();
+    const inverse = this.mesh.matrixWorld.clone().invert();
+    const point = new THREE.Vector3();
+    this.mesh.traverseVisible(part => {
+      if (!part.isMesh || part.userData.exhaustFX) return;
+      if (!burnt) {
+        part.geometry = part.geometry.clone();
+        this.damageResources.add(part.geometry);
+      } else {
+        part.material = new THREE.MeshStandardMaterial({ color: 0x151414, roughness: 0.98 });
+        this.damageResources.add(part.material);
+      }
+      const local = inverse.clone().multiply(part.matrixWorld);
+      const back = local.clone().invert();
+      const vertices = part.geometry.attributes.position;
+      for (let i = 0; i < vertices.count; i++) {
+        point.fromBufferAttribute(vertices, i).applyMatrix4(local);
+        const dent = Math.max(0, point.z - 0.6) * (point.x > 0 ? 0.38 : 0.14);
+        point.z -= dent;
+        point.y -= dent * Math.max(0, point.y) * 0.46;
+        if (burnt) {
+          point.y *= 0.59 + 0.12 * Math.sin(point.z * 4 + point.x);
+          point.x += 0.16 * Math.sin(point.z * 3 + point.y);
+        }
+        point.applyMatrix4(back);
+        vertices.setXYZ(i, point.x, point.y, point.z);
+      }
+      vertices.needsUpdate = true;
+      part.geometry.computeVertexNormals();
+      part.geometry.computeBoundingSphere();
+      part.geometry.computeBoundingBox();
+    });
+  }
+
+  _addPlume(flame) {
+    const shape = new THREE.IcosahedronGeometry(1, 0);
+    this.damageResources.add(shape);
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: flame ? (i % 2 ? 0xff5208 : 0xffbf28) : 0x343438,
+        transparent: true, depthWrite: false
+      });
+      this.damageResources.add(mat);
+      const puff = new THREE.Mesh(shape, mat);
+      puff.userData.exhaustFX = true;
+      this.mesh.add(puff);
+      this.plume.push({ puff, flame, phase: i / 12 });
+    }
+  }
+
+  updateDamage(dt) {
+    if (this.damageStage === 'normal') return;
+    this.damageAge += dt;
+    if (this.damageStage === 'dented' && this.hp <= this.maxHp * 0.5 && this.damageAge >= 0.3) {
+      this.damageStage = 'smoking';
+      this.damageAge = 0;
+      this._addPlume(false);
+    } else if (this.damageStage === 'smoking' && this.hp <= this.maxHp * 0.15 && this.damageAge >= 0.8) {
+      this.damageStage = 'burning';
+      this.damageAge = 0;
+      this.disabled = true;
+      this.speed = 0;
+      this.driver = null;
+      this._addPlume(true);
+    } else if (this.damageStage === 'burning' && this.damageAge >= 3) {
+      this.damageStage = 'wreck';
+      this.damageAge = 0;
+      this.hp = 0;
+      for (const { puff } of this.plume) puff.removeFromParent();
+      this.plume.length = 0;
+      this._crumple(true);
+      return 'blast';
+    } else if (this.damageStage === 'wreck' && this.damageAge >= 20) {
+      return 'remove';
+    }
+    for (const { puff, flame, phase } of this.plume) {
+      const t = (this.damageAge * (flame ? 1.75 : 0.52) + phase) % 1;
+      const angle = phase * 19 + t * 3;
+      const size = flame ? 0.42 * (1 - t) : 0.24 + t * 0.65;
+      puff.position.set(Math.sin(angle) * 0.48 + t * 0.32, 0.85 + t * (flame ? 1.8 : 4), 1 + Math.cos(angle) * 0.45);
+      puff.scale.set(size, size * (flame ? 2.2 : 1), size);
+      puff.material.opacity = (1 - t) * (flame ? 1 : 0.66);
+    }
+  }
+
   dispose() {
+    for (const resource of this.damageResources) resource.dispose();
+    this.damageResources.clear();
     this.scene.remove(this.mesh);
   }
 }

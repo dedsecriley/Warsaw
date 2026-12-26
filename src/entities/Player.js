@@ -199,6 +199,7 @@ export class Player {
     this.velocity = new THREE.Vector3();
     this.yaw = Math.PI; // Facing down the coastal route toward Market & Safehouse
     this.onGround = true;
+    this.boarding = null;
     this.vehicle = null;
     this.health = 100;
     this.cash = 450;
@@ -274,8 +275,62 @@ export class Player {
     }
   }
 
+  beginBoarding(vehicle) {
+    if (this.boarding || this.vehicle || vehicle.disabled) return;
+    this.velocity.set(0, 0, 0);
+    this.dodgeTimer = 0;
+    const approach = Math.max(vehicle.exitTime || 0, THREE.MathUtils.clamp(this.position.distanceTo(vehicle.position) / 6, 0.35, 1));
+    this.boarding = { vehicle, start: this.position.clone(), elapsed: 0, approach };
+    vehicle.speed = 0;
+    vehicle.driver = 'boarding';
+  }
+
+  updateBoarding(dt) {
+    const state = this.boarding;
+    const v = state.vehicle;
+    state.elapsed += dt;
+    if (v.disabled || !v.mesh.parent || this.health <= 0) {
+      v.driver = null;
+      this.boarding = null;
+      this.mesh.rotation.x = 0;
+      return;
+    }
+    const side = new THREE.Vector3(-Math.cos(v.yaw), 0, Math.sin(v.yaw));
+    const door = v.position.clone().addScaledVector(side, v.isAir || v.isWater ? v.radius : 1.55);
+    const walk = Math.min(1, state.elapsed / state.approach);
+    const sit = THREE.MathUtils.smoothstep(state.elapsed - state.approach, 0, 0.68);
+    const seat = v.position.clone().addScaledVector(side, v.type === 'motorcycle' ? 0 : 0.37);
+    seat.y += 0.18;
+    this.position.lerpVectors(state.start, door, walk).lerp(seat, sit);
+    this.mesh.position.copy(this.position);
+    this.yaw = walk < 1 ? Math.atan2(door.x - state.start.x, door.z - state.start.z)
+      : v.yaw + (1 - sit) * Math.PI / 2;
+    this.mesh.rotation.y = this.yaw;
+    this.mesh.rotation.x = Math.sin(sit * Math.PI) * 0.32;
+    const step = Math.sin(state.elapsed * 15) * 0.65 * (1 - sit);
+    this.rig.leftLegPivot.rotation.x = step - sit * 1.35;
+    this.rig.rightLegPivot.rotation.x = -step - sit * 1.35;
+    this.rig.bodyPivot.rotation.x = sit * 0.25;
+    if (walk === 1 && !state.ducked) {
+      state.ducked = true;
+      this.animController?.playOneShot('Duck', 0.68, 1);
+    }
+    this.animController?.update(dt, { speed: walk < 1 ? 4 : 0, onGround: true });
+    if (sit > 0 && this.animController) {
+      this.mesh.updateMatrixWorld();
+      this.animController.poseSeated(sit);
+    }
+    if (state.elapsed >= state.approach + 0.85) {
+      this.boarding = null;
+      this.mesh.rotation.x = 0;
+      v.driver = 'player';
+      this.enterVehicle(v);
+    }
+  }
+
   enterVehicle(vehicle) {
     this.vehicle = vehicle;
+    this.position.copy(vehicle.position);
     this.mesh.visible = false;
   }
 

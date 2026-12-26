@@ -104,20 +104,20 @@ export class PedestrianSystem {
     }
   }
 
-  _spawnPed(playerPos) {
+  _spawnPed(playerPos, officer = false) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 24 + Math.random() * 85;
     const x = THREE.MathUtils.clamp(playerPos.x + Math.cos(angle) * dist, -HALF_WORLD + 8, HALF_WORLD - 8);
     const z = THREE.MathUtils.clamp(playerPos.z + Math.sin(angle) * dist, -HALF_WORLD + 8, HALF_WORLD - 8);
 
     const rig = createAnimatedCharacter({
-      shirtColor: SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)],
-      stripeColor: STRIPE_COLORS[Math.floor(Math.random() * STRIPE_COLORS.length)],
-      stripeStyle: STRIPE_STYLES[Math.floor(Math.random() * STRIPE_STYLES.length)],
-      pantsColor: PANTS_COLORS[Math.floor(Math.random() * PANTS_COLORS.length)],
+      shirtColor: officer ? 0x183659 : SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)],
+      stripeColor: officer ? 0xfbc531 : STRIPE_COLORS[Math.floor(Math.random() * STRIPE_COLORS.length)],
+      stripeStyle: officer ? 'vertical' : STRIPE_STYLES[Math.floor(Math.random() * STRIPE_STYLES.length)],
+      pantsColor: officer ? 0x142039 : PANTS_COLORS[Math.floor(Math.random() * PANTS_COLORS.length)],
       skinColor: SKIN_COLORS[Math.floor(Math.random() * SKIN_COLORS.length)],
       hairColor: HAIR_COLORS[Math.floor(Math.random() * HAIR_COLORS.length)],
-      hasCap: Math.random() > 0.65,
+      hasCap: officer || Math.random() > 0.65,
       hasShades: Math.random() > 0.72,
       scale: 0.92 + Math.random() * 0.08,
     });
@@ -144,6 +144,86 @@ export class PedestrianSystem {
       talking: false,
       gestureTimer: 0,
     });
+    return this.peds.at(-1);
+  }
+
+  disembark(vehicle) {
+    const officer = vehicle.driver === 'police';
+    if (!officer && vehicle.driver !== 'ai') return;
+    vehicle.speed = 0;
+    vehicle.driver = null;
+    vehicle.setSirenActive(false, 0);
+    vehicle.deployed = true;
+    vehicle.exitTime = 0.74;
+    for (const side of officer ? [-1, 1] : [-1]) {
+      const ped = this._spawnPed(vehicle.position, officer);
+      ped.exit = { vehicle, side, elapsed: 0 };
+      ped.position.copy(vehicle.position);
+      ped.yaw = vehicle.yaw;
+      if (officer) {
+        ped.role = 'police';
+        ped.name = 'Police Officer';
+        ped.hp = 100;
+        ped.patrol = vehicle;
+        ped.fireTimer = side === 1 ? 1.4 : 0.85;
+        const gun = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.28, 0.13),
+          new THREE.MeshStandardMaterial({ color: 0x252b36 }));
+        gun.position.set(0, -0.64, 0.05);
+        ped.rig.rightArmPivot.add(gun);
+      }
+    }
+  }
+
+  _stepOut(ped, dt) {
+    const exit = ped.exit;
+    const { vehicle, side } = exit;
+    exit.elapsed += dt;
+    const t = THREE.MathUtils.smoothstep(exit.elapsed, 0, 0.74);
+    const offset = side * (0.4 + 1.85 * t);
+    ped.position.copy(vehicle.position);
+    ped.position.x += Math.cos(vehicle.yaw) * offset;
+    ped.position.z -= Math.sin(vehicle.yaw) * offset;
+    ped.position.y += 0.18 * (1 - t);
+    ped.mesh.rotation.y = ped.yaw = vehicle.yaw + side * Math.PI * t / 2;
+    ped.rig.bodyPivot.rotation.x = 0.48 * (1 - t);
+    ped.rig.leftLegPivot.rotation.x = -1.3 * (1 - t);
+    ped.rig.rightLegPivot.rotation.x = -1.3 * (1 - t) + 0.55 * Math.sin(Math.PI * t);
+    if (t === 1) {
+      ped.exit = null;
+      if (!ped.patrol) ped.fleeTimer = 5;
+    }
+  }
+
+  _updateOfficer(ped, dt, player, traffic, wanted, combat) {
+    const delta = player.position.clone().sub(ped.position);
+    const distance = delta.length();
+    const hostile = combat.combatGate.canRetaliate('police');
+    ped.yaw = ped.mesh.rotation.y = Math.atan2(delta.x, delta.z);
+    const moving = distance > (hostile ? 10 : 5);
+    if (moving) ped.position.addScaledVector(delta.setY(0).normalize(), dt * 4.6);
+    ped.position.addScaledVector(ped.knockVel, dt);
+    ped.knockVel.multiplyScalar(Math.max(0, 1 - dt * 8));
+    for (const car of traffic.vehicles) {
+      if (Math.abs(car.position.y - ped.position.y) > 2) continue;
+      const away = ped.position.clone().sub(car.position).setY(0);
+      const overlap = car.radius + 0.45 - away.length();
+      if (overlap > 0) {
+        ped.position.addScaledVector(away.normalize(), overlap);
+      }
+    }
+    this.world.resolveCollisions(ped.position, 0.45, 1.7);
+    ped.walkCycle += dt * 12;
+    const swing = moving ? Math.sin(ped.walkCycle) * 0.65 : 0;
+    ped.rig.leftLegPivot.rotation.x = swing;
+    ped.rig.rightLegPivot.rotation.x = -swing;
+    ped.rig.rightArmPivot.rotation.x = hostile ? -1.52 : -0.3;
+    ped.rig.leftArmPivot.rotation.x = hostile ? -1.25 : swing;
+    if (!hostile || distance > 32) return;
+    ped.fireTimer -= dt;
+    if (ped.fireTimer <= 0) {
+      combat.fireOfficerShot(ped, player, traffic);
+      ped.fireTimer = 1.6 - 0.1 * wanted.level + Math.random() * 0.55;
+    }
   }
 
   // Context-aware NPC reaction on Interact (E)
@@ -190,6 +270,10 @@ export class PedestrianSystem {
   damagePed(index, dmg, knockVec, player) {
     const ped = this.peds[index];
     if (!ped) return false;
+    if (ped.patrol) {
+      this.combatGate?.registerDeliberatePlayerAttack('police');
+      this.wanted?.reportCrime(1);
+    }
     ped.hp -= dmg;
     ped.fleeTimer = 5.0;
     ped.talking = false;
@@ -210,6 +294,7 @@ export class PedestrianSystem {
     let best = null;
     let bestDist = maxDist;
     for (const p of this.peds) {
+      if (p.exit || p.patrol) continue;
       const d = p.position.distanceTo(pos);
       if (d < bestDist) {
         bestDist = d;
@@ -219,7 +304,7 @@ export class PedestrianSystem {
     return best;
   }
 
-  update(dt, player, traffic, wantedSystem) {
+  update(dt, player, traffic, wantedSystem, combat) {
     const playerPos = player.position;
 
     if (this.peds.length < this.maxPeds) {
@@ -229,6 +314,15 @@ export class PedestrianSystem {
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const ped = this.peds[i];
       const dist = ped.position.distanceTo(playerPos);
+      if (ped.exit) {
+        this._stepOut(ped, dt);
+        continue;
+      }
+      if (ped.patrol && (wantedSystem.policeDisabled || !wantedSystem.level || dist > 65)) {
+        this.scene.remove(ped.mesh);
+        this.peds.splice(i, 1);
+        continue;
+      }
       if (!ped.isLocal && dist > 155) {
         this.scene.remove(ped.mesh);
         this.peds.splice(i, 1);
@@ -255,6 +349,10 @@ export class PedestrianSystem {
         }
       }
       if (ped.dead) continue;
+      if (ped.patrol) {
+        this._updateOfficer(ped, dt, player, traffic, wantedSystem, combat);
+        continue;
+      }
 
       if (ped.gestureTimer > 0) ped.gestureTimer -= dt;
       if (ped.talking) {

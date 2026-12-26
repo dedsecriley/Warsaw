@@ -102,6 +102,17 @@ export function getWeaponProfile(weapon) {
   return 'throwable';
 }
 
+export function canDriveBy(vehicle) {
+  return Boolean(vehicle && !vehicle.isTank && !vehicle.isAir);
+}
+
+export function isDriveByWeapon(weapon) {
+  return weapon.category === 'PISTOL' || weapon.category === 'SMG';
+}
+
+// Normalized device coordinates, shared with the HUD.
+export const SIGHT_Y = 0.32;
+
 export class CombatSystem {
   constructor(scene, world, audio, dialogue, wanted, assetManager = null, combatGate = null) {
     this.scene = scene;
@@ -369,6 +380,14 @@ export class CombatSystem {
     else this.audio?.playReload?.();
   }
 
+  cycleDriveByWeapon(delta) {
+    let index = this.currentIndex;
+    do {
+      index = (index + delta + WEAPONS.length) % WEAPONS.length;
+    } while (!isDriveByWeapon(WEAPONS[index]));
+    this.selectWeapon(index);
+  }
+
   cycleWeapon(delta) {
     this.selectWeapon(this.currentIndex + delta);
   }
@@ -451,8 +470,9 @@ export class CombatSystem {
     if (player.vehicle) {
       if (player.vehicle.isTank) {
         this.fireTankCannon(player.vehicle, cameraYaw);
+        return;
       }
-      return;
+      if (!canDriveBy(player.vehicle) || !isDriveByWeapon(this.getCurrentWeapon())) return;
     }
     if (this.cooldown > 0 || this.reloadTimer > 0) return;
 
@@ -475,16 +495,16 @@ export class CombatSystem {
     }
 
     const aimForward = new THREE.Vector3(-Math.sin(cameraYaw), 0, -Math.cos(cameraYaw));
-    if (w.type !== 'melee') {
+    if (!player.vehicle && w.type !== 'melee') {
       player.yaw = Math.atan2(aimForward.x, aimForward.z);
     }
 
     if (w.type === 'melee') {
       this._performMelee(w, player, traffic, peds, nemesis, false, mission);
     } else if (w.type === 'hitscan') {
-      this._performHitscan(w, player, cameraYaw, cameraPitch, traffic, peds, nemesis, mission);
+      this._performHitscan(w, player, cameraYaw, traffic, peds, nemesis, mission);
     } else if (w.type === 'projectile') {
-      this._launchRocket(w, player, cameraYaw, cameraPitch);
+      this._launchRocket(w, player, traffic, peds, nemesis, mission);
     } else if (w.type === 'throwable' || w.type === 'incendiary') {
       this._throwItem(w, player, cameraYaw, cameraPitch);
     } else if (w.type === 'remote') {
@@ -631,7 +651,7 @@ export class CombatSystem {
       const hitPos = origin.clone().addScaledVector(forward, Math.min(dist, w.range * 0.85));
       this._spawnSparks(hitPos, 0xfbbf24, 6);
       this.audio?.playMetalHit?.();
-      this._damageVehicle(v, w.damage, player, traffic, nemesis);
+      this._damageVehicle(v, w.damage);
     }
 
     if (landedHit) {
@@ -640,19 +660,95 @@ export class CombatSystem {
     }
   }
 
-  _performHitscan(w, player, cameraYaw, cameraPitch, traffic, peds, nemesis, mission = null) {
-    player.triggerAttackAnim(w.anim, 0);
+  _traceShot(origin, dir, range, player, traffic, peds, nemesis, mission) {
+    let bestT = range;
+    let hitTarget = null;
+
+    for (const box of this.world.colliders) {
+      const t = this._rayAABB(origin, dir, box);
+      if (t !== null && t > 0 && t < bestT) {
+        bestT = t;
+        hitTarget = { kind: 'wall' };
+      }
+    }
+
+    for (let i = 0; i < peds.peds.length; i++) {
+      const ped = peds.peds[i];
+      const center = ped.position.clone().add(new THREE.Vector3(0, 1.05, 0));
+      const t = this._raySphere(origin, dir, center, 0.85);
+      if (t !== null && t > 0 && t < bestT) {
+        bestT = t;
+        hitTarget = { kind: 'ped', index: i };
+      }
+    }
+
+    for (const v of traffic.vehicles) {
+      if (v === player.vehicle) continue;
+      // Test the visible body, not the much larger traffic collision sphere.
+      const t = v.rayDistance(origin, dir, bestT);
+      if (t !== null && t > 0 && t < bestT) {
+        bestT = t;
+        hitTarget = { kind: 'vehicle', vehicle: v };
+      }
+    }
+
+    if (nemesis?.activeNemesis) {
+      const n = nemesis.activeNemesis;
+      const center = n.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+      const t = this._raySphere(origin, dir, center, 1.0);
+      if (t !== null && t > 0 && t < bestT) {
+        bestT = t;
+        hitTarget = { kind: 'nemesis' };
+      }
+    }
+
+    if (mission?.goons?.length) {
+      for (let i = 0; i < mission.goons.length; i++) {
+        const g = mission.goons[i];
+        const center = g.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+        const t = this._raySphere(origin, dir, center, 0.9);
+        if (t !== null && t > 0 && t < bestT) {
+          bestT = t;
+          hitTarget = { kind: 'goon', index: i };
+        }
+      }
+    }
+
+    if (dir.y < 0 && origin.y >= 0 && -origin.y / dir.y < bestT) {
+      return { bestT: -origin.y / dir.y, hitTarget: { kind: 'ground' } };
+    }
+    return { bestT, hitTarget };
+  }
+
+  get sightY() {
+    if (this.scoped) return 0;
+    // Preserve the sight angle as the chase camera zooms from its 62° FOV.
+    return SIGHT_Y * Math.tan(THREE.MathUtils.degToRad(31)) /
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+  }
+
+  _aimDirection(origin, range, player, traffic, peds, nemesis, mission) {
+    const camera = this.camera;
+    camera.updateMatrixWorld();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera({ x: 0, y: this.sightY }, camera);
+    const { direction, origin: eye } = ray.ray;
+    const { bestT } = this._traceShot(eye, direction, range + eye.distanceTo(origin),
+      player, traffic, peds, nemesis, mission);
+    const toTarget = ray.ray.at(bestT, new THREE.Vector3()).sub(origin);
+    // Never turn a shot backwards if the chase camera is behind a wall.
+    return toTarget.dot(direction) > 0 ? toTarget.normalize() : direction;
+  }
+
+  _performHitscan(w, player, cameraYaw, traffic, peds, nemesis, mission = null) {
+    if (!player.vehicle) player.triggerAttackAnim(w.anim, 0);
     this.audio?.playGunshot?.(w.id);
 
-    const origin = player.position.clone().add(new THREE.Vector3(0, 1.38, 0));
     const right = new THREE.Vector3(Math.cos(cameraYaw), 0, -Math.sin(cameraYaw));
-    const baseDir = new THREE.Vector3(
-      -Math.sin(cameraYaw) * Math.cos(cameraPitch * 0.5),
-      -Math.sin((cameraPitch - 0.25) * 0.7),
-      -Math.cos(cameraYaw) * Math.cos(cameraPitch * 0.5)
-    ).normalize();
-
-    const muzzlePos = origin.clone().addScaledVector(baseDir, 0.95).addScaledVector(right, 0.28);
+    const origin = player.position.clone().addScaledVector(right, 0.28);
+    origin.y += 1.38;
+    const baseDir = this._aimDirection(origin, w.range, player, traffic, peds, nemesis, mission);
+    const muzzlePos = origin.clone().addScaledVector(baseDir, 0.65);
     if (!w.silent) {
       this.muzzleFlash.position.copy(muzzlePos);
       this.muzzleFlash.scale.setScalar(w.category === 'SHOTGUN' ? 1.5 : 1.0);
@@ -665,63 +761,16 @@ export class CombatSystem {
 
     for (let p = 0; p < pellets; p++) {
       const dir = baseDir.clone();
-      dir.x += (Math.random() - 0.5) * w.spread;
-      dir.y += (Math.random() - 0.5) * w.spread * 0.6;
-      dir.z += (Math.random() - 0.5) * w.spread;
-      dir.normalize();
-
-      let bestT = w.range;
-      let hitTarget = null;
-
-      for (const box of this.world.colliders) {
-        const t = this._rayAABB(origin, dir, box);
-        if (t !== null && t > 0 && t < bestT) {
-          bestT = t;
-          hitTarget = { kind: 'wall' };
-        }
+      // Keep single bullets on the sight. Shotguns retain their pellet cone.
+      if (pellets > 1) {
+        const theta = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * w.spread * 0.5;
+        const up = right.clone().cross(baseDir).normalize();
+        dir.addScaledVector(right, Math.cos(theta) * radius)
+          .addScaledVector(up, Math.sin(theta) * radius).normalize();
       }
 
-      for (let i = 0; i < peds.peds.length; i++) {
-        const ped = peds.peds[i];
-        const center = ped.position.clone().add(new THREE.Vector3(0, 1.05, 0));
-        const t = this._raySphere(origin, dir, center, 0.85);
-        if (t !== null && t > 0 && t < bestT) {
-          bestT = t;
-          hitTarget = { kind: 'ped', index: i };
-        }
-      }
-
-      for (const v of traffic.vehicles) {
-        const center = v.position.clone().add(new THREE.Vector3(0, 1.0, 0));
-        const t = this._raySphere(origin, dir, center, v.radius + 0.35);
-        if (t !== null && t > 0 && t < bestT) {
-          bestT = t;
-          hitTarget = { kind: 'vehicle', vehicle: v };
-        }
-      }
-
-      if (nemesis?.activeNemesis) {
-        const n = nemesis.activeNemesis;
-        const center = n.position.clone().add(new THREE.Vector3(0, 1.2, 0));
-        const t = this._raySphere(origin, dir, center, 1.0);
-        if (t !== null && t > 0 && t < bestT) {
-          bestT = t;
-          hitTarget = { kind: 'nemesis' };
-        }
-      }
-
-      if (mission?.goons?.length) {
-        for (let i = 0; i < mission.goons.length; i++) {
-          const g = mission.goons[i];
-          const center = g.position.clone().add(new THREE.Vector3(0, 1.15, 0));
-          const t = this._raySphere(origin, dir, center, 0.9);
-          if (t !== null && t > 0 && t < bestT) {
-            bestT = t;
-            hitTarget = { kind: 'goon', index: i };
-          }
-        }
-      }
-
+      const { bestT, hitTarget } = this._traceShot(origin, dir, w.range, player, traffic, peds, nemesis, mission);
       const hitPoint = origin.clone().addScaledVector(dir, bestT);
       this._spawnTracer(muzzlePos, hitPoint, w.id === 'sniper' ? 0x38bdf8 : 0xfef08a);
 
@@ -744,7 +793,7 @@ export class CombatSystem {
       } else if (hitTarget?.kind === 'vehicle') {
         hitSomething = true;
         this._spawnSparks(hitPoint, 0xfbbf24, 5);
-        this._damageVehicle(hitTarget.vehicle, w.damage, player, traffic, nemesis);
+        this._damageVehicle(hitTarget.vehicle, w.damage);
       } else if (hitTarget?.kind === 'wall') {
         this._spawnSparks(hitPoint, 0xe2e8f0, 3);
         this.world.damageDestructibleInRadius?.(hitPoint, 1.5, w.damage, (p) => {
@@ -759,16 +808,11 @@ export class CombatSystem {
     }
   }
 
-  _launchRocket(w, player, cameraYaw, cameraPitch) {
+  _launchRocket(w, player, traffic, peds, nemesis, mission) {
     player.triggerAttackAnim('gun', 0);
     this.audio?.playRocketLaunch?.();
-
-    const dir = new THREE.Vector3(
-      -Math.sin(cameraYaw) * Math.cos(cameraPitch * 0.45),
-      -Math.sin((cameraPitch - 0.22) * 0.7),
-      -Math.cos(cameraYaw) * Math.cos(cameraPitch * 0.45)
-    ).normalize();
-    const start = player.position.clone().add(new THREE.Vector3(0, 1.45, 0)).addScaledVector(dir, 1.2);
+    const start = player.position.clone().add(new THREE.Vector3(0, 1.45, 0));
+    const dir = this._aimDirection(start, w.range || 150, player, traffic, peds, nemesis, mission);
 
     const mesh = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.75, 8), new THREE.MeshStandardMaterial({ color: 0x3f6212 }));
@@ -850,11 +894,12 @@ export class CombatSystem {
 
     for (let i = traffic.vehicles.length - 1; i >= 0; i--) {
       const v = traffic.vehicles[i];
+      if (v.disabled) continue;
       const d = v.position.distanceTo(pos);
       if (d <= radius + v.radius) {
         hitAny = true;
         const falloff = Math.max(0.25, 1 - d / (radius + v.radius));
-        this._damageVehicle(v, damage * falloff, player, traffic, nemesis, true);
+        this._damageVehicle(v, damage * falloff);
       }
     }
 
@@ -888,30 +933,56 @@ export class CombatSystem {
     }
   }
 
-  _damageVehicle(v, dmg, player, traffic, nemesis, fromExplosion = false) {
-    v.hp = (v.hp ?? 120) - dmg;
+  fireOfficerShot(officer, player, traffic) {
+    if (!this.combatGate.canRetaliate('police') || !this.wanted.level || this.wanted.policeDisabled) return;
+    const start = officer.position.clone();
+    start.y += 1.34;
+    const end = player.position.clone();
+    end.y += player.vehicle ? 0.85 : 1.05;
+    const dir = end.clone().sub(start);
+    const range = dir.length();
+    dir.normalize();
+    for (const box of this.world.colliders) {
+      const t = this._rayAABB(start, dir, box);
+      if (t !== null && t < range) return;
+    }
+    for (const car of traffic.vehicles) {
+      if (car !== player.vehicle && car.rayDistance(start, dir, range) !== null) return;
+    }
+    this.audio?.playGunshot?.('pistol');
+    this._spawnTracer(start, end, 0xff9955);
+    if (player.vehicle) {
+      player.vehicle.applyDamage(9);
+      this._spawnSparks(end, 0xffaa44, 3);
+    } else if (player.invulnerableTimer <= 0) {
+      player.health = Math.max(0, player.health - 6);
+      player.invulnerableTimer = 0.32;
+    }
+  }
+
+  _damageVehicle(v, dmg) {
+    if (v.disabled) return;
+    v.applyDamage(dmg);
     if (v.isPolice) {
       this.wanted.reportCrime(1);
       this.combatGate?.registerDeliberatePlayerAttack('police');
     }
+  }
 
-    if (v.hp <= 0 && v.driver !== 'player') {
-      const pos = v.position.clone().add(new THREE.Vector3(0, 1, 0));
-      const idx = traffic.vehicles.indexOf(v);
-      if (idx !== -1) traffic.vehicles.splice(idx, 1);
-      v.dispose();
-      player.cash += v.isPolice ? 150 : 75;
-      this.audio?.playCoins?.();
-      if (!fromExplosion) {
-        this.audio?.playExplosion?.();
-        const wave = new THREE.Mesh(
-          new THREE.SphereGeometry(1, 14, 12),
-          new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.8 })
-        );
-        wave.position.copy(pos);
-        this.scene.add(wave);
-        this.explosions.push({ mesh: wave, age: 0, maxAge: 0.5, maxRadius: 8.5 });
-        this._spawnSparks(pos, 0xfbbf24, 16);
+  _updateVehicleDamage(dt, player, traffic, peds, nemesis, mission) {
+    for (let i = traffic.vehicles.length - 1; i >= 0; i--) {
+      const v = traffic.vehicles[i];
+      const event = v.updateDamage(dt);
+      if (v.disabled && player.vehicle === v) player.exitVehicle();
+      if (event === 'blast') {
+        player.cash += v.isPolice ? 150 : 75;
+        this.audio?.playCoins?.();
+        const center = v.position.clone();
+        center.y += 0.85;
+        this._explode(center, 6, 110, player, traffic, peds, nemesis, mission);
+      } else if (event === 'remove') {
+        traffic.vehicles.splice(i, 1);
+        v.dispose();
       }
     }
   }
@@ -985,6 +1056,7 @@ export class CombatSystem {
   }
 
   update(dt, player, traffic, peds, nemesis, mission = null) {
+    this._updateVehicleDamage(dt, player, traffic, peds, nemesis, mission);
     if (this.cooldown > 0) this.cooldown -= dt;
     if (this.hitMarkerTimer > 0) this.hitMarkerTimer -= dt;
     if (this.comboResetTimer > 0) {
@@ -1004,10 +1076,15 @@ export class CombatSystem {
 
     if (player.vehicle) {
       for (const mesh of Object.values(this.weaponMeshes)) mesh.visible = false;
+      this.weaponsHiddenInVehicle = true;
       if (this.boxingLeft) this.boxingLeft.visible = false;
       if (player.weaponSocket) player.weaponSocket.visible = false;
     } else {
       if (player.weaponSocket) player.weaponSocket.visible = true;
+      if (this.weaponsHiddenInVehicle) {
+        this.weaponsHiddenInVehicle = false;
+        this._syncWeaponVisibility();
+      }
     }
 
     for (let i = this.tracers.length - 1; i >= 0; i--) {
@@ -1026,40 +1103,14 @@ export class CombatSystem {
       const r = this.rockets[i];
       r.life -= dt;
       if (r.gravity) r.vel.y -= r.gravity * dt;
-      r.pos.addScaledVector(r.vel, dt);
+      // Sweep the whole frame so fast rockets cannot skip thin cover.
+      const dir = r.vel.clone().normalize();
+      const { bestT, hitTarget } = this._traceShot(r.pos, dir, r.vel.length() * dt,
+        player, traffic, peds, nemesis, mission);
+      r.pos.addScaledVector(dir, bestT);
       r.mesh.position.copy(r.pos);
 
-      let hit = r.life <= 0 || r.pos.y <= 0.1;
-      if (!hit) {
-        for (const box of this.world.colliders) {
-          if (
-            r.pos.x >= box.minX && r.pos.x <= box.maxX &&
-            r.pos.z >= box.minZ && r.pos.z <= box.maxZ &&
-            r.pos.y >= box.minY && r.pos.y <= box.maxY
-          ) {
-            hit = true;
-            break;
-          }
-        }
-      }
-      if (!hit) {
-        for (const v of traffic.vehicles) {
-          if (v.driver === 'player') continue;
-          if (v.position.distanceTo(r.pos) < v.radius + 0.9) {
-            hit = true;
-            break;
-          }
-        }
-      }
-      if (!hit) {
-        for (const p of peds.peds) {
-          if (p.position.distanceTo(r.pos) < 1.2) {
-            hit = true;
-            break;
-          }
-        }
-      }
-
+      const hit = hitTarget || r.life <= 0 || r.pos.y <= 0.1;
       if (hit) {
         this.scene.remove(r.mesh);
         this.rockets.splice(i, 1);

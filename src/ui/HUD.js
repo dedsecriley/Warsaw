@@ -110,6 +110,8 @@ export class HUD {
     cinematic,
     discoveryToast,
     ammoInfo,
+    driveSight,
+    sightY,
   }) {
     this.stars.forEach((star, idx) => {
       const active = idx < wantedLevel;
@@ -169,12 +171,14 @@ export class HUD {
       this.cutsceneOverlay.classList.add('hidden');
     }
 
+    this.crosshairEl.style.top = (1 - sightY) * 50 + '%';
     // Vehicle / Weapon HUD
     if (player.vehicle) {
       this.vehicleHud.classList.remove('hidden');
       this.radioHud.classList.remove('hidden');
       this.weaponHud.classList.add('hidden');
-      this.crosshairEl.classList.add('hidden');
+      this.crosshairEl.classList.toggle('hidden', !driveSight);
+      this.chHitEl.classList.toggle('active', Boolean(ammoInfo?.hitMarker));
       this.vehicleNameEl.textContent = player.vehicle.spec.name;
       this.speedValEl.textContent = Math.round(Math.abs(player.vehicle.speed) * 2.4);
       if (player.vehicle.isPlane) {
@@ -188,6 +192,11 @@ export class HUD {
         this.heliHintEl.classList.remove('hidden');
       } else {
         this.heliHintEl.classList.add('hidden');
+      }
+      if (driveSight) {
+        const ammo = ammoInfo.reloading ? 'RELOADING…' : `${ammoInfo.mag} / ${ammoInfo.reserve}`;
+        this.heliHintEl.textContent = `${ammoInfo.weapon.name}  ·  ${ammo}  |  RMB Aim · LMB/J Fire · Wheel Switch`;
+        this.heliHintEl.classList.remove('hidden');
       }
       if (station) {
         this.radioStationEl.textContent = station.name;
