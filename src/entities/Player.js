@@ -234,7 +234,20 @@ export class Player {
       hasShades: true,
     });
     this.mesh = this.rig.group;
+    this.animController = null;
+    this.skinnedRoot = null;
     this.scene.add(this.mesh);
+  }
+
+  attachSkinnedModel({ root, controller }) {
+    if (!root || !controller) return;
+    // Hide primitive capsule children while keeping mount pivots intact for weapon attachment
+    for (const child of this.mesh.children) {
+      if (child !== root) child.visible = false;
+    }
+    this.skinnedRoot = root;
+    this.animController = controller;
+    this.mesh.add(root);
   }
 
   enterVehicle(vehicle) {
@@ -430,6 +443,19 @@ export class Player {
 
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
+
+    // Drive real 43-bone skeletal AnimationMixer when attached
+    if (this.animController) {
+      const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+      const sprint = !this.isBlocking && (input.keys['ShiftLeft'] || input.keys['ShiftRight']);
+      this.animController.update(dt, {
+        speed: horizSpeed,
+        sprinting: sprint && horizSpeed > 10,
+        onGround: this.onGround,
+        crouching: this.isBlocking,
+        aiming: Boolean(this._aimingRanged),
+      });
+    }
   }
 
   triggerAttackAnim(type, combo = 0) {
@@ -437,9 +463,17 @@ export class Player {
     this.attackCombo = combo;
     this.attackDuration = type === 'kick' ? 0.3 : type === 'melee' ? 0.26 : 0.2;
     this.attackTimer = this.attackDuration;
+    if (this.animController) {
+      if (type === 'gun' || type === 'ranged') {
+        this.animController.playOneShot('Idle_Shoot', 0.28, 1.3);
+      } else {
+        this.animController.playOneShot('Punch', 0.36, 1.25);
+      }
+    }
   }
 
   setAimPose(isRanged) {
+    this._aimingRanged = isRanged;
     if (isRanged && this.attackTimer <= 0 && !this.vehicle && !this.isBlocking) {
       this.rig.rightArmPivot.rotation.x = -Math.PI * 0.46;
     }

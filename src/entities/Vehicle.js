@@ -231,6 +231,14 @@ export class Vehicle {
     this.scene.add(this.mesh);
   }
 
+  attachGlbModel(model) {
+    if (!model) return;
+    for (const child of this.mesh.children) {
+      child.visible = false;
+    }
+    this.mesh.add(model);
+  }
+
   _createMesh() {
     if (this.type === 'motorcycle') return this._createMotorcycleMesh();
     if (this.type === 'truck') return this._createTruckMesh();

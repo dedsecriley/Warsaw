@@ -105,25 +105,63 @@
     </div>
 
     <div id="top-left">
-      <div id="sandbox-stats">
-        <div class="stat-title">MISSION 01 • COSTA RICA</div>
+      <div id="objective-pill">
+        <div class="obj-tag">PUERTO SOLÍS • MISSION 01</div>
         <div id="mission-objective">Reach Casa Segura</div>
-        <div id="tutorial-list">
-          <span class="tut-item" id="tut-move">Move [WASD]</span>
-          <span class="tut-item" id="tut-cam">Camera [Mouse]</span>
-          <span class="tut-item" id="tut-sprint">Sprint [Shift]</span>
-          <span class="tut-item" id="tut-interact">Interact [E]</span>
-          <span class="tut-item" id="tut-dodge">Dodge [C]</span>
+      </div>
+      <div id="tutorial-list">
+        <span class="tut-item" id="tut-move">Move [WASD]</span>
+        <span class="tut-item" id="tut-cam">Look [Mouse]</span>
+        <span class="tut-item" id="tut-sprint">Sprint [Shift]</span>
+        <span class="tut-item" id="tut-interact">Talk / Inspect [E]</span>
+        <span class="tut-item" id="tut-dodge">Dodge [C]</span>
+      </div>
+    </div>
+
+    <!-- Real-Time Cinematic Letterbox & Synchronized Subtitles -->
+    <div id="cinematic-bars" class="hidden">
+      <div class="letterbox-bar top">
+        <span id="cutscene-title">MISSION 01: ARRIVAL AT THE SAFEHOUSE</span>
+        <div class="cinema-controls">
+          <button id="btn-cutscene-next" type="button">Next [Enter]</button>
+          <button id="btn-cutscene-skip" type="button">Skip [Space]</button>
         </div>
-        <div class="stat-row">FPS: <span id="stat-fps">60</span> &nbsp;|&nbsp; Cars: <span id="stat-cars">0</span> &nbsp;|&nbsp; NPCs: <span id="stat-peds">0</span></div>
-        <div class="stat-actions">
-          <button id="btn-controls" type="button">[H] Controls</button>
-          <button id="btn-style" type="button">[Tab] Style: CRANE</button>
-          <button id="btn-gore" type="button">[N] Gore: STD</button>
-          <button id="btn-subtitles" type="button">[U] Subtitles: ON</button>
-          <button id="btn-dev-tools" type="button">[F9] Dev Tools</button>
+      </div>
+      <div class="letterbox-bar bottom">
+        <div id="cutscene-speaker">WILHELM</div>
+        <div id="cutscene-text">...</div>
+      </div>
+    </div>
+
+    <!-- Settings & Controls Menu (Esc / H) -->
+    <div id="controls-modal" class="hidden">
+      <div id="controls-card">
+        <h3>WARSAW — SETTINGS & CONTROLS</h3>
+        <div class="settings-bar">
+          <button id="btn-style" type="button">Style: KUNG FU</button>
+          <button id="btn-hud-mode" type="button">HUD: STANDARD</button>
+          <button id="btn-gore" type="button">Blood: STANDARD</button>
+          <button id="btn-subtitles" type="button">Subtitles: ON</button>
+          <button id="btn-dev-tools" type="button">Dev Tools [F9]</button>
           <button id="btn-new-mission" type="button">Reset Save</button>
         </div>
+        <div class="ctrl-grid">
+          <div><b>WASD</b> Move / Drive</div>
+          <div><b>Mouse</b> Orbit Camera (Click to Lock)</div>
+          <div><b>Shift</b> Sprint</div>
+          <div><b>C</b> Dodge Roll</div>
+          <div><b>E</b> Talk to NPC / Inspect</div>
+          <div><b>F</b> Enter / Exit Vehicle</div>
+          <div><b>LMB / J</b> Attack / Fire</div>
+          <div><b>K</b> Martial Kick</div>
+          <div><b>Q</b> Guard / Counter</div>
+          <div><b>1–9 / Wheel</b> Switch Weapons</div>
+          <div><b>Z / RMB</b> Sniper Scope</div>
+          <div><b>R</b> Reload / Car Radio</div>
+          <div><b>P / B</b> Avoid Police / Bribe</div>
+          <div><b>Tab</b> Cycle Fighting Style</div>
+        </div>
+        <button id="btn-close-controls" type="button">Resume Game [H]</button>
       </div>
     </div>
 
@@ -141,8 +179,10 @@
           <div class="dev-col">
             <div class="dev-section-title">UNIVERSAL ASSET BROWSER</div>
             <select id="dev-asset-cat">
-              <option value="ALL">All Categories (118)</option>
+              <option value="ALL">All Categories (145)</option>
               <option value="NPCs and pedestrians">Characters (.gltf)</option>
+              <option value="Cars, motorcycles and trucks">Vehicles (.glb)</option>
+              <option value="Furniture and interactive objects">Furniture (.glb)</option>
               <option value="Weapons and equipment">Weapons (.fbx)</option>
               <option value="Buildings and interiors">Buildings (.fbx)</option>
               <option value="Sound effects and music">Audio (.ogg)</option>
@@ -224,41 +264,6 @@
       </div>
     </div>
 
-    <!-- Skippable Prologue / Epilogue Cutscene Overlay -->
-    <div id="cutscene-overlay" class="hidden">
-      <div id="cutscene-card">
-        <div id="cutscene-title">MISSION 01</div>
-        <div id="cutscene-speaker">WILHELM</div>
-        <div id="cutscene-text">...</div>
-        <div id="cutscene-actions">
-          <button id="btn-cutscene-next" type="button">Continue [Enter]</button>
-          <button id="btn-cutscene-skip" type="button">Skip Scene [Space]</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Controls Reference Modal -->
-    <div id="controls-modal" class="hidden">
-      <div id="controls-card">
-        <h3>WILHELM CONTROLS</h3>
-        <div class="ctrl-grid">
-          <div><b>WASD</b> Move / Drive</div>
-          <div><b>Mouse</b> Orbit Camera (Click to Lock)</div>
-          <div><b>Shift</b> Sprint</div>
-          <div><b>C</b> Dodge Roll (i-frames)</div>
-          <div><b>E</b> Talk to NPC / Inspect Safehouse</div>
-          <div><b>F</b> Enter / Exit Vehicle</div>
-          <div><b>Left Click / J</b> Attack / Fire</div>
-          <div><b>K</b> Martial Kick (Breaks Guard)</div>
-          <div><b>Q</b> Block / Guard</div>
-          <div><b>1–9 / Wheel</b> Switch 25 Weapons</div>
-          <div><b>R</b> Reload / Car Radio</div>
-          <div><b>P / B</b> Avoid Police / Bribe</div>
-        </div>
-        <button id="btn-close-controls" type="button">Close [H]</button>
-      </div>
-    </div>
-
     <!-- Mission Failure / Retry Checkpoint Modal -->
     <div id="retry-overlay" class="hidden">
       <div id="retry-card">
@@ -271,17 +276,6 @@
     <div id="dialogue-box" class="hidden">
       <div id="dialogue-speaker">TOMMY (YOU)</div>
       <div id="dialogue-text">Outta the way!</div>
-    </div>
-
-    <div id="controls-banner">
-      <span><b>WASD</b> Move/Drive</span>
-      <span><b>Space</b> Jump/Pitch↑</span>
-      <span><b>F</b> Car</span>
-      <span><b>LMB/J</b> Attack/Cannon</span>
-      <span><b>K</b> Kick</span>
-      <span><b>Q</b> Block</span>
-      <span><b>1–9 / Wheel</b> 25 Weapons</span>
-      <span><b>R</b> Reload/Radio</span>
     </div>
   </div>
 

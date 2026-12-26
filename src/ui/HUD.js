@@ -45,10 +45,11 @@ export class HUD {
     this.dialogueSpeakerEl = document.getElementById('dialogue-speaker');
     this.dialogueTextEl = document.getElementById('dialogue-text');
 
-    this.cutsceneOverlay = document.getElementById('cutscene-overlay');
+    this.cutsceneOverlay = document.getElementById('cinematic-bars');
     this.cutsceneTitleEl = document.getElementById('cutscene-title');
     this.cutsceneSpeakerEl = document.getElementById('cutscene-speaker');
     this.cutsceneTextEl = document.getElementById('cutscene-text');
+    this.wantedStarsWrap = document.getElementById('wanted-stars');
 
     this.retryOverlay = document.getElementById('retry-overlay');
     this.promptEl = document.getElementById('interaction-prompt');
@@ -73,12 +74,19 @@ export class HUD {
     this.arenaComboEl = document.getElementById('arena-combo');
     this.arenaBannerEl = document.getElementById('arena-banner');
 
-    this.fpsEl = document.getElementById('stat-fps');
-    this.carsEl = document.getElementById('stat-cars');
-    this.pedsEl = document.getElementById('stat-peds');
-
     this.minimapCanvas = document.getElementById('minimap');
     this.ctx = this.minimapCanvas.getContext('2d');
+    this.hudRoot = document.getElementById('hud');
+    this.hudModes = ['standard', 'minimal', 'free'];
+    this.hudModeIndex = 0;
+  }
+
+  cycleHudMode() {
+    this.hudModeIndex = (this.hudModeIndex + 1) % this.hudModes.length;
+    const mode = this.hudModes[this.hudModeIndex];
+    this.hudRoot.classList.toggle('hud-minimal', mode === 'minimal');
+    this.hudRoot.classList.toggle('hud-free', mode === 'free');
+    return mode;
   }
 
   update({
@@ -99,6 +107,7 @@ export class HUD {
     mission,
     arenaDuel,
     combat,
+    cinematic,
     discoveryToast,
     ammoInfo,
   }) {
@@ -107,6 +116,9 @@ export class HUD {
       star.classList.toggle('active', active);
       star.classList.toggle('flashing', active && wantedLevel >= 1);
     });
+    if (this.wantedStarsWrap) {
+      this.wantedStarsWrap.style.opacity = wantedLevel > 0 ? '1' : '0';
+    }
 
     this.timeEl.textContent = timeStr;
     this.cashEl.textContent = `$${player.cash.toLocaleString()}`;
@@ -139,8 +151,14 @@ export class HUD {
       this.retryOverlay.classList.toggle('hidden', !mission.failed);
     }
 
-    // Cutscene (Prologue / Epilogue)
-    if (dialogueSystem?.cutscene) {
+    // Real-Time Cinematic Letterbox & Subtitles (Prologue / Epilogue)
+    const cineSub = cinematic?.getCurrentSubtitle?.();
+    if (cineSub) {
+      this.cutsceneOverlay.classList.remove('hidden');
+      this.cutsceneTitleEl.textContent = cineSub.title;
+      this.cutsceneSpeakerEl.textContent = cineSub.speaker;
+      this.cutsceneTextEl.textContent = cineSub.text;
+    } else if (dialogueSystem?.cutscene) {
       const cs = dialogueSystem.cutscene;
       const line = cs.lines[cs.index] || cs.lines[0];
       this.cutsceneOverlay.classList.remove('hidden');
@@ -249,9 +267,12 @@ export class HUD {
       this.discoveryToast.classList.add('hidden');
     }
 
-    this.fpsEl.textContent = Math.round(fps);
-    this.carsEl.textContent = traffic.vehicles.length;
-    this.pedsEl.textContent = peds.peds.length;
+    // Hide completed tutorial tags cleanly
+    if (mission) {
+      const allDone = Object.values(mission.tutorials).every(Boolean);
+      const listEl = document.getElementById('tutorial-list');
+      if (listEl) listEl.classList.toggle('hidden', allDone || mission.step === 'FREE_EXPLORE');
+    }
 
     // Arena Duel HUD
     if (arenaDuel?.active && arenaDuel.p1 && arenaDuel.p2) {

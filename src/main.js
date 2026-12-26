@@ -16,6 +16,7 @@ import { NAMED_OPPONENTS } from './systems/MartialArtsRoster.js';
 import { AssetManager } from './systems/AssetManager.js';
 import { GraphicsManager } from './systems/GraphicsManager.js';
 import { InjurySystem } from './systems/InjurySystem.js';
+import { CinematicSequencer } from './systems/CinematicSequencer.js';
 import { DevDashboard } from './ui/DevDashboard.js';
 import { createAnimatedCharacter } from './entities/Player.js';
 import { HUD } from './ui/HUD.js';
@@ -66,22 +67,111 @@ const nemesis = new NemesisSystem(scene, world, dialogue, audio);
 const combat = new CombatSystem(scene, world, audio, dialogue, wanted);
 combat.attachToPlayer(player);
 const arenaDuel = new ArenaDuelSystem(scene, world, audio);
+const cinematic = new CinematicSequencer();
 const mission = new MissionSystem(scene, world, saveSystem, dialogue, audio);
 mission.startNewOrResume(player, combat);
 
+// Upgrade static Prologue cutscene into a real-time multi-camera animated sequence
+if (dialogue.cutscene && mission.step === 'PROLOGUE') {
+  dialogue.cutscene = null;
+  cinematic.start({
+    title: 'MISSION 01: ARRIVAL IN PUERTO SOLÍS',
+    shots: [
+      {
+        speaker: 'NARRATOR',
+        text: 'Puerto Solís, Costa Rica. After a cartel betrayal in San José, Wilhelm arrives on the Pacific coast with nothing but a map and a safehouse key.',
+        duration: 4.5,
+        camStart: new THREE.Vector3(22, 14, 128),
+        camEnd: new THREE.Vector3(8, 5.5, 115),
+        lookStart: new THREE.Vector3(0, 2, 92),
+        lookEnd: new THREE.Vector3(0, 1.5, 106),
+      },
+      {
+        speaker: 'WILHELM',
+        text: 'Follow Calle del Mercado south, cross Sendero Verde and Río Claro, and reach Casa Segura before they catch up.',
+        duration: 4.5,
+        camStart: new THREE.Vector3(-4.5, 2.2, 111),
+        camEnd: new THREE.Vector3(3.5, 2.0, 102),
+        lookStart: new THREE.Vector3(0, 1.5, 106),
+        lookEnd: new THREE.Vector3(0, 1.5, 106),
+        onEnter: () => player.animController?.playOneShot?.('Wave', 1.4, 1.0),
+      },
+    ],
+    onComplete: () => {
+      mission.step = 'TRAVEL';
+    },
+  });
+}
+
 const devDashboard = new DevDashboard({ assetManager, graphics, injury, audio, renderer });
 
-// Initialize Asset Registry and stream real FBX/GLTF showcase assets into Puerto Solís
+// Stream real 3D production assets into Wilhelm, Locals, Vehicles, Buildings, and Safehouse Interior
 assetManager.init().then(async () => {
-  const house = await assetManager.loadModel('buildings_house2');
-  if (house) {
-    house.position.set(18, 0, 44);
-    scene.add(house);
+  // 1. Upgrade Wilhelm to 43-bone rigged Character_Soldier.gltf (17 animations)
+  const wilhelmRig = await assetManager.loadSkinnedCharacter('npcs_character_soldier', 1.85);
+  if (wilhelmRig) player.attachSkinnedModel(wilhelmRig);
+
+  // 2. Upgrade Costa Rica locals to real 43-bone rigged characters
+  const localIds = ['npcs_character_hazmat', 'npcs_character_soldier', 'npcs_character_enemy'];
+  for (let i = 0; i < Math.min(6, peds.peds.length); i++) {
+    const ped = peds.peds[i];
+    const rigData = await assetManager.loadSkinnedCharacter(localIds[i % localIds.length], 1.78);
+    if (rigData) {
+      for (const ch of ped.mesh.children) ch.visible = false;
+      ped.mesh.add(rigData.root);
+      ped.animController = rigData.controller;
+    }
   }
-  const soldier = await assetManager.loadModel('npcs_character_soldier');
-  if (soldier) {
-    soldier.position.set(-4, 0, 96);
-    scene.add(soldier);
+
+  // 3. Upgrade starter vehicles with Blender-converted .glb models
+  const vehMap = {
+    supercar: 'cars_sportscar2',
+    sports: 'cars_sportscar',
+    taxi: 'cars_taxi',
+    sedan: 'cars_normalcar1',
+    police: 'cars_cop',
+    muscle: 'cars_suv',
+  };
+  for (const v of traffic.vehicles) {
+    const id = vehMap[v.type];
+    if (id) {
+      const m = await assetManager.loadModel(id, 4.4);
+      if (m) v.attachGlbModel(m);
+    }
+  }
+
+  // 4. Stream real 3D FBX buildings along Puerto Solís & Market Street
+  const townPlacements = [
+    { id: 'buildings_house2', x: 18, z: 44, rot: -Math.PI / 2, scale: 12 },
+    { id: 'buildings_house1', x: -20, z: 44, rot: Math.PI / 2, scale: 12 },
+    { id: 'buildings_building1_small', x: 20, z: 112, rot: -Math.PI / 2, scale: 14 },
+    { id: 'buildings_building2_small', x: -20, z: 112, rot: Math.PI / 2, scale: 14 },
+  ];
+  for (const bp of townPlacements) {
+    const bModel = await assetManager.loadModel(bp.id, bp.scale);
+    if (bModel) {
+      bModel.position.set(bp.x, 0, bp.z);
+      bModel.rotation.y = bp.rot;
+      scene.add(bModel);
+    }
+  }
+
+  // 5. Furnish Casa Segura (Safehouse interior at z = -116) with real Blender-converted .glb furniture
+  const safehouseProps = [
+    { id: 'furniture_sofa2', x: 0, z: -120.5, rot: 0, scale: 2.3 },
+    { id: 'furniture_table', x: 0, z: -117.5, rot: 0, scale: 1.5 },
+    { id: 'furniture_beddouble', x: -5.2, z: -119.5, rot: Math.PI / 2, scale: 2.4 },
+    { id: 'furniture_desk', x: 4.4, z: -120.0, rot: 0, scale: 1.8 },
+    { id: 'furniture_bookcase_books', x: 6.4, z: -114.5, rot: -Math.PI / 2, scale: 2.0 },
+    { id: 'furniture_shortcloset', x: -6.4, z: -114.0, rot: Math.PI / 2, scale: 1.6 },
+  ];
+  for (const sp of safehouseProps) {
+    const fModel = await assetManager.loadModel(sp.id, sp.scale);
+    if (fModel) {
+      fModel.position.set(sp.x, 0.3, sp.z);
+      fModel.rotation.y = sp.rot;
+      scene.add(fModel);
+    }
   }
 });
 
@@ -89,11 +179,20 @@ const hud = new HUD();
 const controlsModal = document.getElementById('controls-modal');
 
 // UI Buttons
-document.getElementById('btn-cutscene-next').addEventListener('click', () => dialogue.advanceCutscene());
-document.getElementById('btn-cutscene-skip').addEventListener('click', () => dialogue.skipCutscene());
-document.getElementById('btn-controls').addEventListener('click', () => controlsModal.classList.toggle('hidden'));
-document.getElementById('btn-close-controls').addEventListener('click', () => controlsModal.classList.add('hidden'));
-document.getElementById('btn-retry-checkpoint').addEventListener('click', () => mission.retryFromCheckpoint(player));
+document.getElementById('btn-cutscene-next')?.addEventListener('click', () => {
+  if (cinematic.active) cinematic.advance();
+  else dialogue.advanceCutscene();
+});
+document.getElementById('btn-cutscene-skip')?.addEventListener('click', () => {
+  if (cinematic.active) cinematic.skip();
+  else dialogue.skipCutscene();
+});
+document.getElementById('btn-close-controls')?.addEventListener('click', () => controlsModal.classList.add('hidden'));
+document.getElementById('btn-hud-mode')?.addEventListener('click', (e) => {
+  const m = hud.cycleHudMode();
+  e.target.textContent = `HUD: ${m.toUpperCase()}`;
+});
+document.getElementById('btn-retry-checkpoint')?.addEventListener('click', () => mission.retryFromCheckpoint(player));
 document.getElementById('btn-style').addEventListener('click', (e) => {
   const st = arenaDuel.cyclePlayerStyle(1);
   e.target.textContent = `[Tab] Style: ${st.origin.toUpperCase()}`;
@@ -122,7 +221,16 @@ window.addEventListener('keydown', (e) => {
   audio.unlock();
   input.keys[e.code] = true;
 
-  // Cutscene skip / advance
+  // Real-time cinematic or dialogue cutscene skip / advance
+  if (cinematic.active) {
+    if (e.code === 'Space' || e.code === 'Escape') {
+      e.preventDefault();
+      cinematic.skip();
+    } else if (e.code === 'Enter') {
+      cinematic.advance();
+    }
+    return;
+  }
   if (dialogue.cutscene) {
     if (e.code === 'Space' || e.code === 'Escape') {
       e.preventDefault();
@@ -332,8 +440,12 @@ function animate(now) {
     hemiLight.color.setHex(0xdbeafe);
   }
 
-  const paused = Boolean(dialogue.cutscene) || mission.failed || devDashboard.isOpen;
-  if (!paused && arenaDuel.active) {
+  const paused = Boolean(dialogue.cutscene) || mission.failed || devDashboard.isOpen || cinematic.active;
+  if (cinematic.active) {
+    cinematic.update(dt, camera);
+    player.animController?.update(dt, { speed: 0, onGround: true });
+    for (const p of peds.peds) p.animController?.update(dt, { speed: 0, onGround: true });
+  } else if (!paused && arenaDuel.active) {
     arenaDuel.update(dt, input, camera, player);
   } else if (!paused) {
     // Fixed-timestep physics accumulator (60 Hz)
@@ -466,8 +578,8 @@ function animate(now) {
   dialogue.update(dt, player.position);
   audio.update(player.vehicle, wanted.level, nowSec);
 
-  // Camera follow rig (only in exploration mode; ArenaDuelSystem owns camera during duels)
-  if (!arenaDuel.active) {
+  // Camera follow rig (only in exploration mode; ArenaDuelSystem & CinematicSequencer own camera when active)
+  if (!arenaDuel.active && !cinematic.active) {
     const targetFov = combat.scoped && !player.vehicle ? (combat.scopeZoom === 4 ? 18 : 30) : 62;
     if (Math.abs(camera.fov - targetFov) > 0.2) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 14));
@@ -522,6 +634,7 @@ function animate(now) {
     mission,
     arenaDuel,
     combat,
+    cinematic,
     discoveryToast,
     ammoInfo: combat.getAmmoInfo(),
   });

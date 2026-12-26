@@ -264,6 +264,9 @@ export class PedestrianSystem {
         ped.rig.rightArmPivot.rotation.x = ped.gestureTimer > 0 ? -0.9 - Math.sin(ped.gestureTimer * 10) * 0.3 : 0;
         ped.rig.leftLegPivot.rotation.x *= 0.8;
         ped.rig.rightLegPivot.rotation.x *= 0.8;
+        if (ped.animController) {
+          ped.animController.update(dt, { speed: 0, talking: true });
+        }
         continue;
       }
 
@@ -295,6 +298,9 @@ export class PedestrianSystem {
       }
       ped.mesh.rotation.y = ped.yaw;
 
+      if (ped.animController) {
+        ped.animController.update(dt, { speed: moveSpeed, sprinting: fleeing, onGround: true });
+      }
       if (moveSpeed > 0.1) {
         ped.walkCycle += dt * (fleeing ? 15 : 7);
         const swing = Math.sin(ped.walkCycle) * (fleeing ? 0.85 : 0.48);

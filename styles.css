@@ -1002,3 +1002,109 @@ html, body {
   font-size: 11px;
   font-weight: 700;
 }
+
+/* Clean AAA Objective Pill & Cinematic Letterbox */
+#objective-pill {
+  background: rgba(9, 13, 22, 0.68);
+  backdrop-filter: blur(8px);
+  border-left: 3px solid #f59e0b;
+  border-radius: 6px;
+  padding: 8px 14px;
+  max-width: 300px;
+  margin-bottom: 6px;
+}
+
+.obj-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #94a3b8;
+  margin-bottom: 2px;
+}
+
+.settings-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.settings-bar button {
+  cursor: pointer;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.settings-bar button:hover {
+  background: rgba(56, 189, 248, 0.28);
+}
+
+#cinematic-bars {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.letterbox-bar {
+  background: rgba(4, 7, 13, 0.94);
+  width: 100%;
+  padding: 12px 28px;
+  pointer-events: auto;
+}
+
+.letterbox-bar.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.letterbox-bar.bottom {
+  text-align: center;
+  min-height: 86px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cinema-controls {
+  display: flex;
+  gap: 10px;
+}
+
+.cinema-controls button {
+  cursor: pointer;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+#hud.hud-minimal #top-left,
+#hud.hud-minimal #weapon-hud .weapon-hint,
+#hud.hud-minimal #police-mode-badge {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#hud.hud-free #top-left,
+#hud.hud-free #top-right,
+#hud.hud-free #bottom-left,
+#hud.hud-free #bottom-right {
+  opacity: 0;
+  pointer-events: none;
+}

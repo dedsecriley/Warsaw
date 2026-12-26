@@ -22,14 +22,18 @@ function classify(relPath) {
   if (p.includes('characters/')) return 'NPCs and pedestrians';
   if (p.includes('weapons/')) return 'Weapons and equipment';
   if (p.includes('buildings/')) return 'Buildings and interiors';
+  if (p.includes('vehicles/')) return 'Cars, motorcycles and trucks';
+  if (p.includes('furniture/')) return 'Furniture and interactive objects';
   if (p.includes('sounds/')) return 'Sound effects and music';
   return 'Props and equipment';
 }
 
 function targetScaleFor(category) {
-  if (category === 'NPCs and pedestrians') return 1.8;
+  if (category === 'NPCs and pedestrians') return 1.85;
   if (category === 'Weapons and equipment') return 0.65;
-  if (category === 'Buildings and interiors') return 14.0;
+  if (category === 'Buildings and interiors') return 13.5;
+  if (category === 'Cars, motorcycles and trucks') return 4.5;
+  if (category === 'Furniture and interactive objects') return 1.25;
   return 1.0;
 }
 
@@ -50,7 +54,7 @@ for (const file of files) {
   seenHashes.set(duplicateKey, rel);
 
   registry.push({
-    id: `${category.split(' ')[0].toLowerCase()}_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+    id: `${category.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '')}_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
     name,
     sourcePath: `./${rel}`,
     format: ext.slice(1).toUpperCase(),
