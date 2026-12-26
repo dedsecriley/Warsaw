@@ -9,7 +9,7 @@
   },
   "keywords": ["threejs", "open-world", "action", "arena-combat", "sandbox"],
   "author": "Anurag Pathak",
-  "license": "ISC",,
+  "license": "ISC",
   "dependencies": {
     "three": "^0.188.0"
   }
