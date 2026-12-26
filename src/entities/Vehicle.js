@@ -814,8 +814,18 @@ export class Vehicle {
   _integrateMovement(dt, world) {
     const vx = Math.sin(this.yaw) * this.speed;
     const vz = Math.cos(this.yaw) * this.speed;
-    this.position.x += vx * dt;
-    this.position.z += vz * dt;
+    const moveDx = vx * dt;
+    const moveDz = vz * dt;
+    const dist = Math.hypot(moveDx, moveDz);
+    const steps = Math.max(1, Math.ceil(dist / Math.max(0.4, this.radius * 0.45)));
+    let hit = false;
+    for (let s = 0; s < steps; s++) {
+      this.position.x += moveDx / steps;
+      this.position.z += moveDz / steps;
+      if (world.resolveCollisions(this.position, this.radius, this.height)) {
+        hit = true;
+      }
+    }
 
     // 3D gravity & rooftop landing support
     const supportY = world.getSupportHeight(this.position.x, this.position.z, this.position.y, this.radius * 0.6);
@@ -831,7 +841,6 @@ export class Vehicle {
       this.verticalSpeed = 0;
     }
 
-    const hit = world.resolveCollisions(this.position, this.radius, this.height);
     if (hit) {
       this.speed *= -0.32;
     }

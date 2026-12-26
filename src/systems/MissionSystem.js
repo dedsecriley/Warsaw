@@ -38,12 +38,13 @@ const GOON_ROLES = {
 };
 
 export class MissionSystem {
-  constructor(scene, world, saveSystem, dialogue, audio) {
+  constructor(scene, world, saveSystem, dialogue, audio, combatGate = null) {
     this.scene = scene;
     this.world = world;
     this.saveSystem = saveSystem;
     this.dialogue = dialogue;
     this.audio = audio;
+    this.combatGate = combatGate;
 
     this.step = 'PROLOGUE'; // PROLOGUE | TRAVEL | INSPECT | WAVE1 | WAVE2 | DUEL | EPILOGUE | FREE_EXPLORE
     this.suppliesCollected = false;
@@ -121,6 +122,11 @@ export class MissionSystem {
       });
     }
 
+    // Restore combat initiation gate state (keeps active encounter retaliation or closed standoff)
+    if (this.combatGate && saved.combatGate) {
+      this.combatGate.restore(saved.combatGate);
+    }
+
     this.world.resetDestructibles?.();
 
     this._clearGoons();
@@ -164,6 +170,7 @@ export class MissionSystem {
       rewardGranted: this.rewardGranted,
       discoveries: foundIds,
       inventory: this.combat?.ammoState || null,
+      combatGate: this.combatGate?.serialize() || null,
       tutorials: this.tutorials,
       subtitlesEnabled: this.dialogue.subtitlesEnabled,
     });
@@ -236,6 +243,8 @@ export class MissionSystem {
     const g = this.goons[index];
     if (!g) return false;
     this.tutorials.combat = true;
+    // Player deliberately attacked the safehouse crew -> open retaliation gate for this encounter!
+    this.combatGate?.registerDeliberatePlayerAttack('safehouse_crew');
 
     let actual = dmg;
     if (g.guarding && !isKick && dmg < 90) {
@@ -371,8 +380,14 @@ export class MissionSystem {
       this._completeAttack(player);
     }
 
-    // Trigger full Arena Duel when Crew Leader closes in during DUEL phase
-    if (this.step === 'DUEL' && this.arenaDuel && !this.arenaDuel.active && this.goons.length === 1) {
+    // Trigger full Arena Duel when Crew Leader closes in AND Wilhelm has opened the combat gate
+    if (
+      this.step === 'DUEL' &&
+      this.arenaDuel &&
+      !this.arenaDuel.active &&
+      this.goons.length === 1 &&
+      (!this.combatGate || this.combatGate.canRetaliate('safehouse_crew'))
+    ) {
       const leader = this.goons[0];
       if (leader.position.distanceTo(player.position) < 9.0) {
         this._launchLeaderArenaDuel(leader, player);
@@ -380,7 +395,8 @@ export class MissionSystem {
       }
     }
 
-    // Update Goon AI
+    // Update Goon AI — armed standoff until Wilhelm initiates combat via the shared CombatInitiationGate
+    const canAttack = !this.combatGate || this.combatGate.canRetaliate('safehouse_crew');
     for (const g of this.goons) {
       const dx = player.position.x - g.position.x;
       const dz = player.position.z - g.position.z;
@@ -388,7 +404,8 @@ export class MissionSystem {
       g.yaw = Math.atan2(dx, dz);
       g.mesh.rotation.y = g.yaw;
 
-      const stopDist = g.roleKey === 'ranged' ? 14 : 2.1;
+      // In standoff mode, goons hold perimeter at ~7m and warn Wilhelm without attacking
+      const stopDist = !canAttack ? 7.5 : g.roleKey === 'ranged' ? 14 : 2.1;
       let moving = false;
       if (dist > stopDist) {
         moving = true;
@@ -402,7 +419,7 @@ export class MissionSystem {
       this.world.resolveCollisions(g.position, g.radius, 1.8);
 
       g.cooldown = Math.max(0, g.cooldown - dt);
-      if (dist <= g.cfg.range && g.cooldown <= 0) {
+      if (canAttack && dist <= g.cfg.range && g.cooldown <= 0) {
         g.cooldown = g.cfg.cooldown;
         g.swingTimer = 0.25;
 
@@ -473,6 +490,7 @@ export class MissionSystem {
   _completeAttack(player) {
     if (this.attackCleared) return;
     this.attackCleared = true;
+    this.combatGate?.closeGroupGate('safehouse_crew');
     if (!this.rewardGranted) {
       this.rewardGranted = true;
       player.cash += 500; // Idempotent mission completion reward

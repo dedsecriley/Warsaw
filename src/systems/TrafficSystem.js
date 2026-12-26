@@ -1,55 +1,82 @@
 import * as THREE from 'three';
 import { Vehicle } from '../entities/Vehicle.js';
-import { HALF_WORLD, CHUNK_SPAN, GRID_SIZE } from '../world/CostaRicaWorld.js';
+import { HALF_WORLD } from '../world/CostaRicaWorld.js';
 
-const AMBIENT_TYPES = ['sedan', 'taxi', 'muscle', 'sports', 'motorcycle', 'truck', 'supercar'];
+const AMBIENT_TYPES = ['sedan', 'taxi', 'muscle', 'sports', 'supercar'];
+const VEH_GLB_MAP = {
+  supercar: 'cars_sportscar2',
+  sports: 'cars_sportscar',
+  taxi: 'cars_taxi',
+  sedan: 'cars_normalcar1',
+  police: 'cars_cop',
+  muscle: 'cars_suv',
+};
 
 export class TrafficSystem {
-  constructor(scene, world) {
+  constructor(scene, world, assetManager = null, audio = null) {
     this.scene = scene;
     this.world = world;
+    this.assetManager = assetManager;
+    this.audio = audio;
     this.vehicles = [];
-    this.maxAmbient = 18;
+    this.maxAmbient = 10;
     this.maxPolice = 4;
+    this.signalTimer = 0;
 
-    // Starter fleet across Costa Rica regions (Cars, Boat at Río Claro, Ship at Harbor, Prop Plane on Beach, Jet at Town Edge)
-    this.vehicles.push(new Vehicle(scene, 'supercar', 4, 92, Math.PI)); // Fast Car in Puerto Solís
-    this.vehicles.push(new Vehicle(scene, 'sports', -4, 72, Math.PI));
-    this.vehicles.push(new Vehicle(scene, 'boat', -18, -68, -Math.PI / 2)); // Speedboat on Río Claro toward Mangroves
-    this.vehicles.push(new Vehicle(scene, 'ship', 68, 82, 0)); // Fishing Ship off Puerto Solís Pier
-    this.vehicles.push(new Vehicle(scene, 'propplane', 42, 46, Math.PI)); // Propeller Plane on Coastal Beach
-    this.vehicles.push(new Vehicle(scene, 'airplane', 42, -16, Math.PI)); // Jet on Coastal Strip
-    this.vehicles.push(new Vehicle(scene, 'helicopter', 12, -104, 0)); // Helicopter near Safehouse Yard
-    this.vehicles.push(new Vehicle(scene, 'motorcycle', 6, 102, Math.PI));
+    // Semantic placement in roadside parking bays & dedicated launch zones (never blocking active lanes)
+    this.vehicles.push(new Vehicle(scene, 'supercar', 6.4, 92, Math.PI)); // Parked outside Escuela del Mar
+    this.vehicles.push(new Vehicle(scene, 'sports', -6.4, 74, Math.PI)); // Parked by Café Brisa
+    this.vehicles.push(new Vehicle(scene, 'motorcycle', 6.4, 102, Math.PI)); // Curbside parking bay
+    this.vehicles.push(new Vehicle(scene, 'boat', -18, -68, -Math.PI / 2)); // Río Claro launch
+    this.vehicles.push(new Vehicle(scene, 'ship', 68, 82, 0)); // Deep water off Harbor Pier
+    this.vehicles.push(new Vehicle(scene, 'propplane', 42, 46, Math.PI)); // Coastal Beach Runway
+    this.vehicles.push(new Vehicle(scene, 'airplane', 42, -16, Math.PI)); // South Beach Strip
+    this.vehicles.push(new Vehicle(scene, 'helicopter', 12, -104, 0)); // Safehouse Clearing
+  }
+
+  _applyGlbIfAvailable(v) {
+    if (!this.assetManager) return;
+    const id = VEH_GLB_MAP[v.type];
+    if (!id) return;
+    this.assetManager.loadModel(id, 4.4).then((m) => {
+      if (m) v.attachGlbModel(m);
+    });
   }
 
   _spawnAmbientCar(playerPos) {
     const dir = Math.random() > 0.5 ? 1 : -1;
-    const laneOffset = 3.2;
-    const x = dir > 0 ? -laneOffset : laneOffset;
-    const z = 30 + Math.random() * 82;
+    // Right-hand driving lanes: northbound x = +3.1, southbound x = -3.1
+    const x = dir > 0 ? 3.1 : -3.1;
+    const z = dir > 0 ? 24 : 118;
     const yaw = dir > 0 ? 0 : Math.PI;
 
     const dist = Math.hypot(x - playerPos.x, z - playerPos.z);
-    if (dist < 32 || dist > 165) return;
+    if (dist < 26 || dist > 165) return;
+
+    // Ensure spawn lane is clear of other cars
+    for (const other of this.vehicles) {
+      if (Math.hypot(other.position.x - x, other.position.z - z) < 12) return;
+    }
 
     const type = AMBIENT_TYPES[Math.floor(Math.random() * AMBIENT_TYPES.length)];
     const car = new Vehicle(this.scene, type, x, z, yaw);
     car.driver = 'ai';
-    car.speed = type === 'truck' ? 9 : 12;
+    car.speed = 10;
+    car.hornCooldown = 0;
     this.vehicles.push(car);
+    this._applyGlbIfAvailable(car);
   }
 
   _spawnPoliceCar(playerPos) {
-    const angle = Math.random() * Math.PI * 2;
-    const dist = 95 + Math.random() * 45;
-    const x = THREE.MathUtils.clamp(playerPos.x + Math.cos(angle) * dist, -HALF_WORLD, HALF_WORLD);
-    const z = THREE.MathUtils.clamp(playerPos.z + Math.sin(angle) * dist, -HALF_WORLD, HALF_WORLD);
+    const dir = playerPos.z > 70 ? -1 : 1;
+    const x = dir > 0 ? 3.1 : -3.1;
+    const z = THREE.MathUtils.clamp(playerPos.z - dir * 55, 22, 120);
 
-    const cop = new Vehicle(this.scene, 'police', x, z, 0);
+    const cop = new Vehicle(this.scene, 'police', x, z, dir > 0 ? 0 : Math.PI);
     cop.driver = 'police';
     cop.speed = 18;
     this.vehicles.push(cop);
+    this._applyGlbIfAvailable(cop);
   }
 
   findNearestVehicle(pos, maxDist = 6.0) {
@@ -67,8 +94,21 @@ export class TrafficSystem {
     return best;
   }
 
-  update(dt, player, wantedSystem, nightAmount, onCollision) {
+  _isObstacleInForwardCone(v, targetPos, maxDist, halfWidth) {
+    const dx = targetPos.x - v.position.x;
+    const dz = targetPos.z - v.position.z;
+    const fwdX = Math.sin(v.yaw);
+    const fwdZ = Math.cos(v.yaw);
+    const forwardDist = dx * fwdX + dz * fwdZ;
+    if (forwardDist < 1.2 || forwardDist > maxDist) return false;
+    const lateralDist = Math.abs(dx * fwdZ - dz * fwdX);
+    return lateralDist < halfWidth;
+  }
+
+  update(dt, player, wantedSystem, nightAmount, onCollision, peds = null) {
     const playerPos = player.position;
+    this.signalTimer = (this.signalTimer + dt) % 16;
+    const northSouthRed = this.signalTimer > 11; // 5s cross-street red phase at z = 82
 
     const ambientCount = this.vehicles.filter((v) => v.driver === 'ai').length;
     if (ambientCount < this.maxAmbient) {
@@ -85,6 +125,7 @@ export class TrafficSystem {
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
       v.setNightMode(nightAmount);
+      if (v.hornCooldown > 0) v.hornCooldown -= dt;
 
       if (v.driver === 'player') {
         v.setSirenActive(v.isPolice, dt);
@@ -92,7 +133,7 @@ export class TrafficSystem {
       }
 
       const distToPlayer = v.position.distanceTo(playerPos);
-      if ((v.driver === 'ai' || v.driver === 'police') && distToPlayer > 220) {
+      if ((v.driver === 'ai' || v.driver === 'police') && distToPlayer > 200) {
         v.dispose();
         this.vehicles.splice(i, 1);
         continue;
@@ -109,8 +150,8 @@ export class TrafficSystem {
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           v.yaw += THREE.MathUtils.clamp(diff, -2.5 * dt, 2.5 * dt);
-          const targetSpeed = distToPlayer > 14 ? 32 + wantedLevel * 2 : 20;
-          v.speed += (targetSpeed - v.speed) * Math.min(1, dt * 3);
+          const targetSpeed = distToPlayer > 11 ? 28 + wantedLevel * 2 : 0;
+          v.speed += (targetSpeed - v.speed) * Math.min(1, dt * 3.5);
         } else {
           v.speed *= Math.max(0, 1 - dt * 2);
           if (v.speed < 0.5) v.driver = null;
@@ -118,24 +159,54 @@ export class TrafficSystem {
         v._integrateMovement(dt, this.world);
       } else if (v.driver === 'ai') {
         let blocked = false;
+        let blockedByPlayer = false;
+
+        // 1. Check vehicles ahead in lane
         for (const other of this.vehicles) {
           if (other === v) continue;
-          const toOtherX = other.position.x - v.position.x;
-          const toOtherZ = other.position.z - v.position.z;
-          const d = Math.hypot(toOtherX, toOtherZ);
-          if (d < 11) {
-            const fwdDot = toOtherX * Math.sin(v.yaw) + toOtherZ * Math.cos(v.yaw);
-            if (fwdDot > 0) {
+          if (this._isObstacleInForwardCone(v, other.position, 12.5, 2.4)) {
+            blocked = true;
+            break;
+          }
+        }
+
+        // 2. Check Wilhelm (player on foot) in forward braking cone -> brake & honk!
+        if (!blocked && !player.vehicle && player.position.y < 2.2) {
+          if (this._isObstacleInForwardCone(v, playerPos, 11.5, 2.6)) {
+            blocked = true;
+            blockedByPlayer = true;
+          }
+        }
+
+        // 3. Check Pedestrians in forward cone -> yield smoothly!
+        if (!blocked && peds?.peds) {
+          for (const ped of peds.peds) {
+            if (this._isObstacleInForwardCone(v, ped.position, 10.0, 2.5)) {
               blocked = true;
               break;
             }
           }
         }
-        const targetSpeed = blocked ? 0 : (v.type === 'truck' ? 10 : 14);
-        v.speed += (targetSpeed - v.speed) * Math.min(1, dt * 4);
+
+        // 4. Virtual Intersection Yield at Puerto Solís Cross Street (z = 82)
+        if (!blocked && northSouthRed) {
+          const approachingFromSouth = Math.cos(v.yaw) > 0 && v.position.z > 70 && v.position.z < 75;
+          const approachingFromNorth = Math.cos(v.yaw) < 0 && v.position.z < 94 && v.position.z > 89;
+          if (approachingFromSouth || approachingFromNorth) blocked = true;
+        }
+
+        if (blockedByPlayer && v.hornCooldown <= 0) {
+          v.hornCooldown = 2.8;
+          this.audio?.playHorn?.();
+        }
+
+        const targetSpeed = blocked ? 0 : 11.5;
+        const brakeRate = blocked ? 8.5 : 3.2;
+        v.speed += (targetSpeed - v.speed) * Math.min(1, dt * brakeRate);
         v._integrateMovement(dt, this.world);
 
-        if (Math.abs(v.position.x) > HALF_WORLD + 6 || Math.abs(v.position.z) > HALF_WORLD + 6) {
+        // Despawn cleanly when leaving town road corridor
+        if (v.position.z < 20 || v.position.z > 124 || Math.abs(v.position.x) > HALF_WORLD) {
           v.dispose();
           this.vehicles.splice(i, 1);
           continue;
@@ -166,7 +237,6 @@ export class TrafficSystem {
           const totalMass = a.mass + b.mass;
           const shareA = b.mass / totalMass;
           const shareB = a.mass / totalMass;
-
           const overlap = minDist - dist;
           const nx = dx / dist;
           const nz = dz / dist;
@@ -179,7 +249,6 @@ export class TrafficSystem {
           if (impact > 5 && (a.driver === 'player' || b.driver === 'player')) {
             onCollision?.(a, b, impact);
           }
-
           if ((a.driver === 'player' && b.isPolice) || (b.driver === 'player' && a.isPolice)) {
             if (impact > 8) wantedSystem.reportCrime(1);
           }

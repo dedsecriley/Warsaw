@@ -29,6 +29,7 @@ export class SaveSystem {
       },
       discoveries: Array.isArray(state.discoveries) ? [...state.discoveries] : [],
       inventory: Array.isArray(state.inventory) ? state.inventory.map((a) => ({ mag: a.mag, reserve: a.reserve })) : null,
+      combatGate: state.combatGate || null,
       tutorials: { ...state.tutorials },
       subtitlesEnabled: Boolean(state.subtitlesEnabled),
     };

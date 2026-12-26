@@ -236,18 +236,42 @@ export class Player {
     this.mesh = this.rig.group;
     this.animController = null;
     this.skinnedRoot = null;
+    this.builtinWeapons = new Map();
+    this.activeBuiltinWeaponName = null;
+    this.weaponProfile = 'unarmed';
     this.scene.add(this.mesh);
   }
 
-  attachSkinnedModel({ root, controller }) {
+  attachSkinnedModel({ root, controller, weaponNodes }) {
     if (!root || !controller) return;
-    // Hide primitive capsule children while keeping mount pivots intact for weapon attachment
+    // Hide primitive capsule children while keeping mount pivots intact
     for (const child of this.mesh.children) {
       if (child !== root) child.visible = false;
     }
+
+    this.builtinWeapons = weaponNodes || new Map();
     this.skinnedRoot = root;
     this.animController = controller;
     this.mesh.add(root);
+
+    // Apply current weapon visibility cleanly
+    this.setBuiltinWeapon(this.activeBuiltinWeaponName);
+  }
+
+  setWeaponProfile(profile) {
+    if (this.weaponProfile !== profile) {
+      this.weaponProfile = profile;
+      if (this.animController && profile !== 'unarmed') {
+        this.animController.playOneShot(profile === 'melee' ? 'Yes' : 'Idle_Shoot', 0.22, 1.4);
+      }
+    }
+  }
+
+  setBuiltinWeapon(nodeName) {
+    this.activeBuiltinWeaponName = nodeName || null;
+    for (const [name, obj] of this.builtinWeapons.entries()) {
+      obj.visible = Boolean(nodeName && name === nodeName);
+    }
   }
 
   enterVehicle(vehicle) {
@@ -377,8 +401,17 @@ export class Player {
     }
     this.velocity.y -= 23 * dt;
 
-    this.position.x += this.velocity.x * dt;
-    this.position.z += this.velocity.z * dt;
+    // Swept sub-step movement & collision resolution (prevents tunneling through walls/furniture)
+    const moveDx = this.velocity.x * dt;
+    const moveDz = this.velocity.z * dt;
+    const moveDist = Math.hypot(moveDx, moveDz);
+    const maxStep = this.radius * 0.45;
+    const steps = Math.max(1, Math.ceil(moveDist / maxStep));
+    for (let s = 0; s < steps; s++) {
+      this.position.x += moveDx / steps;
+      this.position.z += moveDz / steps;
+      world.resolveCollisions(this.position, this.radius, 1.8);
+    }
     this.position.y += this.velocity.y * dt;
 
     // 3D rooftop + ground support physics + fall impact damage
@@ -453,7 +486,7 @@ export class Player {
         sprinting: sprint && horizSpeed > 10,
         onGround: this.onGround,
         crouching: this.isBlocking,
-        aiming: Boolean(this._aimingRanged),
+        weaponProfile: this.weaponProfile,
       });
     }
   }

@@ -296,6 +296,21 @@ export class PedestrianSystem {
       if (this.world.resolveCollisions(ped.position, 0.45, 1.7)) {
         ped.yaw += Math.PI * 0.75;
       }
+
+      // Personal-space separation so NPCs never overlap each other
+      for (let j = 0; j < this.peds.length; j++) {
+        if (i === j) continue;
+        const other = this.peds[j];
+        const sdx = ped.position.x - other.position.x;
+        const sdz = ped.position.z - other.position.z;
+        const sd = Math.hypot(sdx, sdz);
+        if (sd < 1.1 && sd > 0.001) {
+          const push = (1.1 - sd) * 0.5;
+          ped.position.x += (sdx / sd) * push;
+          ped.position.z += (sdz / sd) * push;
+        }
+      }
+
       ped.mesh.rotation.y = ped.yaw;
 
       if (ped.animController) {

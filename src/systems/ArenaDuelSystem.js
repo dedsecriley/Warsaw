@@ -97,27 +97,22 @@ export class ArenaDuelSystem {
     return this.reducedGore;
   }
 
-  // Picks the closest open, valid arena (Street, Forest Clearing, Dock, or Safehouse Yard)
+  // Uses the actual surrounding environment in-place, nudging clear of solid walls if cramped
   _selectBestArena(originPos) {
-    let best = ARENA_LOCATIONS[0];
-    let bestDist = Infinity;
-    for (const loc of ARENA_LOCATIONS) {
-      const d = Math.hypot(loc.x - originPos.x, loc.z - originPos.z);
-      if (d < bestDist) {
-        bestDist = d;
-        best = loc;
-      }
-    }
-    return best;
+    const center = new THREE.Vector3(originPos.x, 0, originPos.z);
+    // Keep within clear street/yard corridor if inside a building wall
+    this.world.resolveCollisions(center, 3.6, 1.8);
+    const name = this.world.getDistrictAt ? this.world.getDistrictAt(center.x, center.z) : 'COASTAL ARENA';
+    return { name, x: center.x, z: center.z };
   }
 
-  startDuel({ player, opponentRig, opponentProfile, originPos, onComplete }) {
+  startDuel({ player, opponentRig, opponentAnimController = null, opponentProfile, originPos, onComplete }) {
     if (this.active) return;
     if (player.vehicle) player.exitVehicle();
 
     this.active = true;
     this.phase = 'TRANSITION_IN';
-    this.phaseTimer = 0.65;
+    this.phaseTimer = 0.55;
     this.outcome = null;
     this.onComplete = onComplete;
     this.opponentProfile = opponentProfile || NAMED_OPPONENTS.crewLeader;
@@ -140,9 +135,10 @@ export class ArenaDuelSystem {
       name: 'WILHELM',
       style: p1Style,
       rig: player.rig,
+      animController: player.animController || null,
       hp: Math.max(40, player.health),
       maxHp: 100,
-      xOffset: -3.2,
+      xOffset: -2.6,
       facing: 1,
       isPlayer: true,
     });
@@ -151,23 +147,25 @@ export class ArenaDuelSystem {
       name: this.opponentProfile.name.toUpperCase(),
       style: p2Style,
       rig: opponentRig,
+      animController: opponentAnimController,
       hp: this.opponentProfile.maxHp,
       maxHp: this.opponentProfile.maxHp,
-      xOffset: 3.2,
+      xOffset: 2.6,
       facing: -1,
       isPlayer: false,
       difficulty: this.opponentProfile.difficulty || 0.7,
     });
 
-    this._syncFighterTransforms();
+    this._syncFighterTransforms(0.016);
     this.audio?.playWeaponDraw?.();
   }
 
-  _createFighterState({ name, style, rig, hp, maxHp, xOffset, facing, isPlayer, difficulty = 0.7 }) {
+  _createFighterState({ name, style, rig, animController = null, hp, maxHp, xOffset, facing, isPlayer, difficulty = 0.7 }) {
     return {
       name,
       style,
       rig,
+      animController,
       hp,
       maxHp,
       stamina: 100,
@@ -394,7 +392,7 @@ export class ArenaDuelSystem {
       }
     }
 
-    this._syncFighterTransforms();
+    this._syncFighterTransforms(dt);
     this._updateArenaCamera(dt, camera);
   }
 
@@ -602,12 +600,18 @@ export class ArenaDuelSystem {
     }
   }
 
-  _syncFighterTransforms() {
+  _syncFighterTransforms(dt = 0.016) {
     for (const f of [this.p1, this.p2]) {
       if (!f) continue;
       const worldPos = this.arenaCenter.clone().addScaledVector(this.arenaAxis, f.xOffset);
       f.rig.group.position.copy(worldPos);
       f.rig.group.rotation.y = f.facing > 0 ? Math.PI / 2 : -Math.PI / 2;
+
+      // Drive real 43-bone skeletal AnimationController if present!
+      if (f.animController) {
+        f.animController.updateDuel(dt, f);
+        continue;
+      }
 
       // Pose by state
       f.rig.leftArmPivot.rotation.set(0, 0, 0);

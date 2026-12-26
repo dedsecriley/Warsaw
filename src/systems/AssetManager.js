@@ -4,6 +4,12 @@ import { FBXLoader } from '../../vendor/jsm/loaders/FBXLoader.js';
 import { clone as cloneSkinned } from '../../vendor/jsm/utils/SkeletonUtils.js';
 import { AnimationController } from './AnimationController.js';
 
+export const BUILTIN_CHAR_WEAPONS = [
+  'AK', 'GrenadeLauncher', 'Knife_1', 'Knife_2', 'Pistol', 'Revolver',
+  'Revolver_Small', 'RocketLauncher', 'ShortCannon', 'Shotgun', 'Shovel',
+  'SMG', 'Sniper', 'Sniper_2',
+];
+
 export class AssetManager {
   constructor() {
     this.registry = [];
@@ -65,7 +71,12 @@ export class AssetManager {
       cloned.position.z -= center.z;
       cloned.position.y -= box.min.y;
 
+      const weaponNodes = new Map();
       cloned.traverse((obj) => {
+        if (BUILTIN_CHAR_WEAPONS.includes(obj.name)) {
+          obj.visible = false; // Hide all 14 built-in weapons by default!
+          weaponNodes.set(obj.name, obj);
+        }
         if (obj.isMesh) {
           obj.castShadow = true;
           obj.receiveShadow = true;
@@ -76,7 +87,7 @@ export class AssetManager {
       wrapper.add(cloned);
       const clips = gltf.animations || [];
       const controller = new AnimationController(cloned, clips);
-      return { root: wrapper, clips, controller };
+      return { root: wrapper, clips, controller, weaponNodes };
     } catch (err) {
       console.warn(`AssetManager skinned character fallback for ${assetId}:`, err);
       return null;

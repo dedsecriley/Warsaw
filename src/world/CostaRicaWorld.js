@@ -6,6 +6,62 @@ export const BLOCK_SIZE = 44;
 export const ROAD_WIDTH = 14;
 export const CHUNK_SPAN = BLOCK_SIZE + ROAD_WIDTH;
 
+function createPbrSurfaceTexture(kind) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  if (kind === 'asphalt') {
+    ctx.fillStyle = '#252a33';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4500; i++) {
+      const v = 30 + Math.floor(Math.random() * 28);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    }
+    // Center dashed lane markings
+    ctx.fillStyle = '#eab308';
+    for (let y = 10; y < 256; y += 44) {
+      ctx.fillRect(124, y, 8, 22);
+    }
+    // Side edge white lines
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.65)';
+    ctx.fillRect(10, 0, 4, 256);
+    ctx.fillRect(242, 0, 4, 256);
+  } else if (kind === 'grass') {
+    ctx.fillStyle = '#2f6234';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 5000; i++) {
+      const g = 75 + Math.floor(Math.random() * 55);
+      ctx.fillStyle = `rgb(${Math.floor(g * 0.45)},${g},${Math.floor(g * 0.42)})`;
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 4);
+    }
+  } else if (kind === 'sand') {
+    ctx.fillStyle = '#dfc184';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 3500; i++) {
+      const v = 195 + Math.floor(Math.random() * 40);
+      ctx.fillStyle = `rgb(${v},${v - 22},${v - 72})`;
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 2);
+    }
+  } else if (kind === 'dirt') {
+    ctx.fillStyle = '#735037';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4000; i++) {
+      const v = 85 + Math.floor(Math.random() * 45);
+      ctx.fillStyle = `rgb(${v},${Math.floor(v * 0.72)},${Math.floor(v * 0.5)})`;
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createSpanishSign(text, bgHex, fgHex, borderHex = fgHex) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -37,6 +93,9 @@ export class CostaRicaWorld {
     this.scene.add(this.debugGridGroup);
 
     this.lampMats = [];
+    this.palmCrowns = [];
+    this.wetRoadMats = [];
+    this.oceanMesh = null;
     this.safehouseInteractables = []; // { id, label, x, y, z, radius, inspected }
     this.destructibles = []; // { id, mesh, collider, x, z, hp, maxHp, broken }
     this.discoveries = []; // { id, kind, title, clue, x, y, z, radius, rewardWeaponIdx, rewardCash, found, mesh }
@@ -65,6 +124,27 @@ export class CostaRicaWorld {
     });
   }
 
+  /**
+   * Registers a tight 3D AABB collider for any streamed FBX/GLB building or furniture mesh
+   * so Wilhelm, NPCs, and vehicles cannot pass through solid streamed models.
+   */
+  registerObjectCollider(object3D, shrinkXZ = 0.08) {
+    object3D.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(object3D);
+    if (box.isEmpty()) return null;
+    const col = {
+      minX: box.min.x + shrinkXZ,
+      maxX: box.max.x - shrinkXZ,
+      minY: Math.max(0, box.min.y),
+      maxY: box.max.y,
+      minZ: box.min.z + shrinkXZ,
+      maxZ: box.max.z - shrinkXZ,
+      height: box.max.y,
+    };
+    this.colliders.push(col);
+    return col;
+  }
+
   _addSign(text, x, y, z, rotY, bg = '#1e293b', fg = '#fef08a', w = 5.2, h = 1.3) {
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
@@ -86,16 +166,20 @@ export class CostaRicaWorld {
     trunk.castShadow = true;
     g.add(trunk);
 
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.75, side: THREE.DoubleSide });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.72, side: THREE.DoubleSide });
+    const crownGroup = new THREE.Group();
+    crownGroup.position.y = 5.4 * scale;
     for (let i = 0; i < 6; i++) {
       const frond = new THREE.Mesh(new THREE.BoxGeometry(0.65 * scale, 0.08, 2.8 * scale), leafMat);
       const a = (i / 6) * Math.PI * 2;
-      frond.position.set(Math.sin(a) * 1.1 * scale, 5.4 * scale, Math.cos(a) * 1.1 * scale);
+      frond.position.set(Math.sin(a) * 1.1 * scale, 0, Math.cos(a) * 1.1 * scale);
       frond.rotation.y = a;
       frond.rotation.x = 0.38;
       frond.castShadow = true;
-      g.add(frond);
+      crownGroup.add(frond);
     }
+    g.add(crownGroup);
+    this.palmCrowns.push({ group: crownGroup, phase: x * 0.2 + z * 0.13 });
     g.position.set(x, 0, z);
     this.scene.add(g);
     this._regBox(x, z, 0.65 * scale, 0.65 * scale, 0, 5.5 * scale);
@@ -126,58 +210,76 @@ export class CostaRicaWorld {
   }
 
   _buildTerrainAndWater() {
-    // Base lush coastal ground
+    // PBR Textured lush coastal ground
+    const grassTex = createPbrSurfaceTexture('grass');
+    grassTex.repeat.set(36, 36);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(420, 420),
-      new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92, metalness: 0.02 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.scene.add(ground);
 
     // Coastal sandy beach on the east side
+    const sandTex = createPbrSurfaceTexture('sand');
+    sandTex.repeat.set(4, 38);
     const beach = new THREE.Mesh(
       new THREE.PlaneGeometry(36, 420),
-      new THREE.MeshStandardMaterial({ color: 0xe6c78b, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ map: sandTex, roughness: 0.88 })
     );
     beach.rotation.x = -Math.PI / 2;
     beach.position.set(42, 0.02, 0);
     beach.receiveShadow = true;
     this.scene.add(beach);
 
-    // Pacific Ocean to the east
+    // Reflective Pacific Ocean to the east
     const ocean = new THREE.Mesh(
       new THREE.PlaneGeometry(400, 700),
-      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.18, metalness: 0.45 })
+      new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.12, metalness: 0.65 })
     );
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.set(255, -0.25, 0);
     this.scene.add(ocean);
+    this.oceanMesh = ocean;
 
-    // Paved town & market road (z: +20 to +130)
-    const townRoad = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 115),
-      new THREE.MeshStandardMaterial({ color: 0x2b303a, roughness: 0.88 })
-    );
+    // PBR Textured asphalt town & market road (z: +20 to +130) with dynamic rain wetness
+    const asphaltTex = createPbrSurfaceTexture('asphalt');
+    asphaltTex.repeat.set(1, 14);
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: asphaltTex,
+      roughness: 0.65,
+      metalness: 0.14,
+    });
+    this.wetRoadMats.push(roadMat);
+    const townRoad = new THREE.Mesh(new THREE.PlaneGeometry(14, 115), roadMat);
     townRoad.rotation.x = -Math.PI / 2;
     townRoad.position.set(0, 0.03, 74);
     townRoad.receiveShadow = true;
     this.scene.add(townRoad);
 
     // Cross street in town
-    const crossRoad = new THREE.Mesh(
-      new THREE.PlaneGeometry(76, 12),
-      new THREE.MeshStandardMaterial({ color: 0x2b303a, roughness: 0.88 })
-    );
+    const crossTex = createPbrSurfaceTexture('asphalt');
+    crossTex.repeat.set(1, 8);
+    const crossMat = new THREE.MeshStandardMaterial({
+      map: crossTex,
+      roughness: 0.65,
+      metalness: 0.14,
+    });
+    this.wetRoadMats.push(crossMat);
+    const crossRoad = new THREE.Mesh(new THREE.PlaneGeometry(12, 76), crossMat);
     crossRoad.rotation.x = -Math.PI / 2;
-    crossRoad.position.set(0, 0.03, 82);
+    crossRoad.rotation.z = Math.PI / 2;
+    crossRoad.position.set(0, 0.032, 82);
     crossRoad.receiveShadow = true;
     this.scene.add(crossRoad);
 
-    // Dirt forest trail (z: -115 to +20)
+    // PBR Dirt forest trail (z: -115 to +20)
+    const dirtTex = createPbrSurfaceTexture('dirt');
+    dirtTex.repeat.set(1, 18);
     const trail = new THREE.Mesh(
       new THREE.PlaneGeometry(8.5, 136),
-      new THREE.MeshStandardMaterial({ color: 0x855e42, roughness: 0.96 })
+      new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 0.94 })
     );
     trail.rotation.x = -Math.PI / 2;
     trail.position.set(0, 0.025, -48);
@@ -266,13 +368,14 @@ export class CostaRicaWorld {
       this._addPalmTree(28 + (z % 7), z, 0.9 + ((Math.abs(z) % 5) * 0.08));
     }
 
-    // Wooden Fishing Pier extending into the Pacific
+    // Wooden Fishing Pier extending into the Pacific (with walkable solid deck collider)
     const pier = new THREE.Mesh(
       new THREE.BoxGeometry(22, 0.4, 5.5),
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 })
     );
     pier.position.set(48, 0.4, 82);
     this.scene.add(pier);
+    this._regBox(48, 82, 22, 5.5, 0, 0.6);
   }
 
   _buildForestTrail() {
@@ -621,7 +724,22 @@ export class CostaRicaWorld {
     this.scene.add(this.rainPoints);
   }
 
-  updateRain(dt, playerPos) {
+  updateRain(dt, playerPos, rainIntensity = 0.55) {
+    const t = performance.now() * 0.001;
+    // Animate tropical palm frond wind sway
+    for (const p of this.palmCrowns) {
+      p.group.rotation.z = Math.sin(t * 1.4 + p.phase) * 0.06;
+      p.group.rotation.x = Math.cos(t * 1.1 + p.phase) * 0.04;
+    }
+    // Dynamic road wetness reflections during tropical rain
+    const targetRoughness = THREE.MathUtils.clamp(0.75 - rainIntensity * 0.48, 0.22, 0.78);
+    for (const m of this.wetRoadMats) {
+      m.roughness += (targetRoughness - m.roughness) * Math.min(1, dt * 2);
+    }
+    if (this.oceanMesh) {
+      this.oceanMesh.position.y = -0.25 + Math.sin(t * 1.5) * 0.06;
+    }
+
     for (const d of this.discoveries) {
       if (!d.found && d.mesh) {
         d.mesh.rotation.y += dt * 1.8;
@@ -676,6 +794,16 @@ export class CostaRicaWorld {
 
   getSupportHeight(x, z, currentY, radius = 0.5) {
     let supportY = 0;
+
+    // Walkable sloped ramp to Highlands Plateau (x: -48 to -31, z: 58 to 66)
+    if (x >= -48 && x <= -31 && z >= 58 && z <= 66) {
+      const rampT = THREE.MathUtils.clamp((-31 - x) / 17, 0, 1);
+      const rampY = rampT * 8.0;
+      if (currentY >= rampY - 1.2 && rampY > supportY) {
+        supportY = rampY;
+      }
+    }
+
     for (const box of this.colliders) {
       if (
         x + radius > box.minX &&

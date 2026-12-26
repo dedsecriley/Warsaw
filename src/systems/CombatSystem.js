@@ -43,13 +43,75 @@ export const WEAPONS = [
 // Quick-number keys 1-9 map across Hand, Melee, Pistol, Shotgun, Sniper, Frag, Molotov, C4, RPG
 export const QUICK_SLOTS = [0, 7, 11, 18, 22, 25, 26, 27, 24];
 
+export const WEAPON_NODE_MAP = {
+  fists: null,
+  knuckles: null,
+  boxing: null,
+  kick: null,
+  bat: 'Shovel',
+  crowbar: 'Shovel',
+  machete: 'Knife_1',
+  katana: 'Knife_2',
+  axe: 'Shovel',
+  hammer: 'Shovel',
+  chainsaw: 'ShortCannon',
+  pistol: 'Pistol',
+  silenced: 'Pistol',
+  revolver: 'Revolver',
+  deagle: 'Revolver_Small',
+  smg: 'SMG',
+  mp5: 'SMG',
+  p90: 'SMG',
+  shotgun: 'Shotgun',
+  sawedoff: 'ShortCannon',
+  ak47: 'AK',
+  m4: 'AK',
+  sniper: 'Sniper',
+  minigun: 'GrenadeLauncher',
+  rpg: 'RocketLauncher',
+  frag: 'GrenadeLauncher',
+  molotov: 'Knife_1',
+  c4: 'Revolver_Small',
+};
+
+export const WEAPON_FBX_MAP = {
+  pistol: 'weapons_pistol_1',
+  silenced: 'weapons_pistol_2',
+  revolver: 'weapons_revolver_1',
+  deagle: 'weapons_pistol_5',
+  smg: 'weapons_submachinegun_1',
+  mp5: 'weapons_submachinegun_2',
+  p90: 'weapons_submachinegun_4',
+  shotgun: 'weapons_shotgun_1',
+  sawedoff: 'weapons_shotgun_sawedoff',
+  ak47: 'weapons_assaultrifle_1',
+  m4: 'weapons_assaultrifle2_1',
+  sniper: 'weapons_sniperrifle_1',
+  minigun: 'weapons_bullpup_1',
+};
+
+export function getWeaponProfile(weapon) {
+  if (!weapon) return 'unarmed';
+  if (weapon.category === 'HAND') return 'unarmed';
+  if (weapon.category === 'MELEE') return 'melee';
+  if (weapon.category === 'PISTOL') return 'pistol';
+  if (weapon.category === 'SMG' || weapon.category === 'SHOTGUN' || weapon.category === 'RIFLE') {
+    return weapon.hasScope ? 'sniper' : 'rifle';
+  }
+  if (weapon.category === 'HEAVY') return 'heavy';
+  return 'throwable';
+}
+
 export class CombatSystem {
-  constructor(scene, world, audio, dialogue, wanted) {
+  constructor(scene, world, audio, dialogue, wanted, assetManager = null, combatGate = null) {
     this.scene = scene;
     this.world = world;
     this.audio = audio;
     this.dialogue = dialogue;
     this.wanted = wanted;
+    this.assetManager = assetManager;
+    this.combatGate = combatGate;
+    this.fbxWeaponCache = new Map();
 
     this.currentIndex = 0;
     this.ammoState = WEAPONS.map((w) => ({
@@ -312,12 +374,21 @@ export class CombatSystem {
   }
 
   _syncWeaponVisibility() {
-    const activeModel = WEAPONS[this.currentIndex].model;
+    const w = WEAPONS[this.currentIndex];
+    const activeModel = w.model;
     for (const [id, mesh] of Object.entries(this.weaponMeshes)) {
       mesh.visible = id === activeModel;
     }
     if (this.boxingLeft) {
       this.boxingLeft.visible = activeModel === 'boxing';
+    }
+
+    // Update Wilhelm's real 43-bone skeletal stance & hand-gripped glTF weapon node
+    if (this._attachedPlayer) {
+      const profile = getWeaponProfile(w);
+      this._attachedPlayer.setWeaponProfile?.(profile);
+      const nodeName = WEAPON_NODE_MAP[w.id] ?? null;
+      this._attachedPlayer.setBuiltinWeapon?.(nodeName);
     }
   }
 
@@ -819,7 +890,10 @@ export class CombatSystem {
 
   _damageVehicle(v, dmg, player, traffic, nemesis, fromExplosion = false) {
     v.hp = (v.hp ?? 120) - dmg;
-    if (v.isPolice) this.wanted.reportCrime(1);
+    if (v.isPolice) {
+      this.wanted.reportCrime(1);
+      this.combatGate?.registerDeliberatePlayerAttack('police');
+    }
 
     if (v.hp <= 0 && v.driver !== 'player') {
       const pos = v.position.clone().add(new THREE.Vector3(0, 1, 0));
@@ -931,8 +1005,9 @@ export class CombatSystem {
     if (player.vehicle) {
       for (const mesh of Object.values(this.weaponMeshes)) mesh.visible = false;
       if (this.boxingLeft) this.boxingLeft.visible = false;
+      if (player.weaponSocket) player.weaponSocket.visible = false;
     } else {
-      this._syncWeaponVisibility();
+      if (player.weaponSocket) player.weaponSocket.visible = true;
     }
 
     for (let i = this.tracers.length - 1; i >= 0; i--) {

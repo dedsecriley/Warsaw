@@ -12,6 +12,7 @@ import { CombatSystem, QUICK_SLOTS } from './systems/CombatSystem.js';
 import { SaveSystem } from './systems/SaveSystem.js';
 import { MissionSystem } from './systems/MissionSystem.js';
 import { ArenaDuelSystem } from './systems/ArenaDuelSystem.js';
+import { CombatInitiationGate } from './systems/CombatInitiationGate.js';
 import { NAMED_OPPONENTS } from './systems/MartialArtsRoster.js';
 import { AssetManager } from './systems/AssetManager.js';
 import { GraphicsManager } from './systems/GraphicsManager.js';
@@ -59,16 +60,17 @@ const assetManager = new AssetManager();
 const graphics = new GraphicsManager(renderer, scene, dirLight);
 const injury = new InjurySystem(scene);
 const player = new Player(scene, audio);
-const traffic = new TrafficSystem(scene, world);
+const traffic = new TrafficSystem(scene, world, assetManager, audio);
 const peds = new PedestrianSystem(scene, world);
 const wanted = new WantedSystem();
+const combatGate = new CombatInitiationGate();
 const dayNight = new DayNightSystem(scene, dirLight, hemiLight);
-const nemesis = new NemesisSystem(scene, world, dialogue, audio);
-const combat = new CombatSystem(scene, world, audio, dialogue, wanted);
+const nemesis = new NemesisSystem(scene, world, dialogue, audio, combatGate);
+const combat = new CombatSystem(scene, world, audio, dialogue, wanted, assetManager, combatGate);
 combat.attachToPlayer(player);
 const arenaDuel = new ArenaDuelSystem(scene, world, audio);
 const cinematic = new CinematicSequencer();
-const mission = new MissionSystem(scene, world, saveSystem, dialogue, audio);
+const mission = new MissionSystem(scene, world, saveSystem, dialogue, audio, combatGate);
 mission.startNewOrResume(player, combat);
 
 // Upgrade static Prologue cutscene into a real-time multi-camera animated sequence
@@ -118,6 +120,7 @@ assetManager.init().then(async () => {
     const rigData = await assetManager.loadSkinnedCharacter(localIds[i % localIds.length], 1.78);
     if (rigData) {
       for (const ch of ped.mesh.children) ch.visible = false;
+      rigData.root.traverse((o) => { if (o.name === 'Shotgun') o.visible = false; });
       ped.mesh.add(rigData.root);
       ped.animController = rigData.controller;
     }
@@ -140,12 +143,12 @@ assetManager.init().then(async () => {
     }
   }
 
-  // 4. Stream real 3D FBX buildings along Puerto Solís & Market Street
+  // 4. Stream real 3D FBX buildings along aligned Puerto Solís plots & register solid colliders
   const townPlacements = [
-    { id: 'buildings_house2', x: 18, z: 44, rot: -Math.PI / 2, scale: 12 },
-    { id: 'buildings_house1', x: -20, z: 44, rot: Math.PI / 2, scale: 12 },
-    { id: 'buildings_building1_small', x: 20, z: 112, rot: -Math.PI / 2, scale: 14 },
-    { id: 'buildings_building2_small', x: -20, z: 112, rot: Math.PI / 2, scale: 14 },
+    { id: 'buildings_house2', x: 24, z: 44, rot: -Math.PI / 2, scale: 12 },
+    { id: 'buildings_house1', x: -24, z: 44, rot: Math.PI / 2, scale: 12 },
+    { id: 'buildings_building1_small', x: 22, z: 114, rot: -Math.PI / 2, scale: 14 },
+    { id: 'buildings_building2_small', x: -22, z: 114, rot: Math.PI / 2, scale: 14 },
   ];
   for (const bp of townPlacements) {
     const bModel = await assetManager.loadModel(bp.id, bp.scale);
@@ -153,10 +156,11 @@ assetManager.init().then(async () => {
       bModel.position.set(bp.x, 0, bp.z);
       bModel.rotation.y = bp.rot;
       scene.add(bModel);
+      world.registerObjectCollider(bModel, 0.15);
     }
   }
 
-  // 5. Furnish Casa Segura (Safehouse interior at z = -116) with real Blender-converted .glb furniture
+  // 5. Furnish Casa Segura (Safehouse interior at z = -116) with real Blender-converted .glb furniture + solid colliders
   const safehouseProps = [
     { id: 'furniture_sofa2', x: 0, z: -120.5, rot: 0, scale: 2.3 },
     { id: 'furniture_table', x: 0, z: -117.5, rot: 0, scale: 1.5 },
@@ -171,6 +175,7 @@ assetManager.init().then(async () => {
       fModel.position.set(sp.x, 0.3, sp.z);
       fModel.rotation.y = sp.rot;
       scene.add(fModel);
+      world.registerObjectCollider(fModel, 0.05);
     }
   }
 });
@@ -515,15 +520,15 @@ function animate(now) {
 
     traffic.update(dt, player, wanted, nightAmount, (a, b, impact) => {
       audio.playCollision(Math.min(2, impact / 12));
-    });
+    }, peds);
     peds.update(dt, player, traffic, wanted);
     wanted.update(dt, player.position, traffic.vehicles);
     mission.update(dt, player, input, arenaDuel);
 
-    // Police Officer Arrest/Duel Trigger when Wanted > 0 and cruiser closes in on foot
-    if (wanted.level > 0 && !wanted.policeDisabled && !player.vehicle && !arenaDuel.active) {
+    // Police Officer In-Place Arrest/Duel Trigger ONLY when Wilhelm has deliberately attacked police (combatGate open)
+    if (wanted.level > 0 && !wanted.policeDisabled && combatGate.canRetaliate('police') && !player.vehicle && !arenaDuel.active) {
       const copCar = traffic.vehicles.find(
-        (v) => v.isPolice && v.driver === 'police' && v.position.distanceTo(player.position) < 8.5
+        (v) => v.isPolice && v.driver === 'police' && v.position.distanceTo(player.position) < 9.5
       );
       if (copCar) {
         const prof = NAMED_OPPONENTS.policeOfficer;
@@ -535,6 +540,14 @@ function animate(now) {
           scale: 1.05,
         });
         scene.add(oppRig.group);
+        // Upgrade Oficial Calderón to a rigged 43-bone glTF fighter seamlessly
+        assetManager.loadSkinnedCharacter('npcs_character_enemy', 1.88).then((rigData) => {
+          if (!rigData || !arenaDuel.active) return;
+          for (const ch of oppRig.group.children) ch.visible = false;
+          rigData.root.traverse((o) => { if (o.name === 'Shotgun') o.visible = false; });
+          oppRig.group.add(rigData.root);
+          if (arenaDuel.p2) arenaDuel.p2.animController = rigData.controller;
+        });
         arenaDuel.startDuel({
           player,
           opponentRig: oppRig,
@@ -544,12 +557,11 @@ function animate(now) {
             scene.remove(oppRig.group);
             player.position.copy(savedPos);
             if (outcome === 'arrested') {
-              // Police Arrest / Restraint Outcome
               player.health = 100;
               player.cash = Math.max(0, player.cash - 100);
               wanted.level = 0;
               wanted.crimeScore = 0;
-              player.position.set(0, 0, 92); // Released at Puerto Solís station
+              player.position.set(0, 0, 92);
             } else {
               player.health = playerHp;
               wanted.level = Math.max(0, wanted.level - 1);

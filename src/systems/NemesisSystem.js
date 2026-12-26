@@ -54,11 +54,12 @@ const BOSS_ROSTER = [
 ];
 
 export class NemesisSystem {
-  constructor(scene, world, dialogue, audio) {
+  constructor(scene, world, dialogue, audio, combatGate = null) {
     this.scene = scene;
     this.world = world;
     this.dialogue = dialogue;
     this.audio = audio;
+    this.combatGate = combatGate;
 
     this.rosterIndex = 0;
     this.activeNemesis = null;
@@ -177,9 +178,14 @@ export class NemesisSystem {
       radius: 0.72,
     };
 
+    // Every new rival encounter starts with the attack gate CLOSED (even if rival holds a grudge)
+    this.combatGate?.closeGroupGate('nemesis');
+    const hasGrudge = this.combatGate?.hasRivalGrudge(template.name);
     this.dialogue.say(
       this.activeNemesis.name.toUpperCase(),
-      `Step out and face me, Tommy! I've got my ${template.weapon.toUpperCase()} ready!`,
+      hasGrudge
+        ? `I remember our last fight, Wilhelm. Make the first move if you dare.`
+        : `Step out and face me, Wilhelm. Your move.`,
       'nemesis',
       4.5
     );
@@ -188,6 +194,7 @@ export class NemesisSystem {
   damageNemesis(dmg, player, knockVec = null) {
     if (!this.activeNemesis) return false;
     const n = this.activeNemesis;
+    this.combatGate?.registerDeliberatePlayerAttack('nemesis', n.template.name);
     n.hp -= dmg;
     if (knockVec) n.knockVel.add(knockVec);
 
@@ -196,6 +203,7 @@ export class NemesisSystem {
       if (player) player.cash += bounty;
       this.audio?.playCoins?.();
       this.defeatedCount++;
+      this.combatGate?.closeGroupGate('nemesis');
       this.dialogue.say(
         n.name.toUpperCase(),
         `Ugh... you got me! Next time I'll bring heavier gear! (+$${bounty})`,
@@ -288,9 +296,10 @@ export class NemesisSystem {
       }
     }
 
-    // Attack AI
+    // Attack AI — strictly gated by CombatInitiationGate (may warn/pursue, never attacks first)
+    const canRetaliate = !this.combatGate || this.combatGate.canRetaliate('nemesis');
     n.attackCooldown = Math.max(0, n.attackCooldown - dt);
-    if (dist <= tpl.range && n.attackCooldown <= 0 && Math.abs(player.position.y - n.position.y) < 3.5) {
+    if (canRetaliate && dist <= tpl.range && n.attackCooldown <= 0 && Math.abs(player.position.y - n.position.y) < 3.5) {
       if (tpl.mode === 'melee') {
         n.attackCooldown = 1.05;
         n.swingTimer = 0.28;

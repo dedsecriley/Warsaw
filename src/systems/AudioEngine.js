@@ -545,4 +545,21 @@ export class AudioEngine {
   playHitMarker() {
     this.playBlip(980, 0.035);
   }
+
+  playHorn() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    for (const freq of [392, 494]) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    }
+  }
 }
