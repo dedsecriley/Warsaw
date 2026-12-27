@@ -1,4 +1,5 @@
 node_modules/
 assets/sounds/OGG/*.sfk
+WarsawGodot4/.godot/
 .DS_Store
 Thumbs.db
