@@ -57,6 +57,8 @@ Or run the individual Godot 4.8 commands directly:
 
 Never report a task complete if any script error, parse error, assertion failure, or ObjectDB leak appears.
 
-## 4. Commit & Push Gate
+## 4. Gameplay Capture, Commit & Push Gate
 
-Once `node WarsawGodot4/tools/verify_pipeline.mjs` passes with 0 errors and 0 leaks, always stage, commit, and push the verified milestone to `origin/main` before starting the next phase.
+Once `node WarsawGodot4/tools/verify_pipeline.mjs` passes with 0 errors and 0 leaks, always:
+1. Render and inspect a fresh Godot 4.8 Forward+ gameplay screenshot (`res://captures/`), and show it to the user.
+2. Stage, commit, and push the verified milestone to `origin/main` before starting the next phase.

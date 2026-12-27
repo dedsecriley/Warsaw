@@ -35,7 +35,8 @@ Every imported or generated asset must be converted to Godot-compatible formats 
 - **No Primitive Finals:** Never treat cubes, capsules, or stick figures as final production assets.
 - **Strict Honesty:** Never describe a placeholder as realistic, never claim features work without running tests, and never fabricate asset sources, screenshots, test results, or performance numbers.
 - **Preserve Playability:** Maintain a runnable Godot 4.8 build with 0 script errors and 0 ObjectDB leaks across every phase.
-- **Auto Commit & Push After Verification:** After every verified phase or milestone passes `node WarsawGodot4/tools/verify_pipeline.mjs`, automatically commit and push the changes to `origin/main` before proceeding to the next step.
+- **Visual Gameplay Capture Before Commit & Push:** Before committing and pushing any verified milestone, render a fresh gameplay screenshot in Godot 4.8 Forward+ (`WarsawGodot4/captures/`), inspect it, and show the visual gameplay capture to the user alongside the milestone report.
+- **Auto Commit & Push After Verification:** After every verified phase or milestone passes `node WarsawGodot4/tools/verify_pipeline.mjs` and its gameplay capture is verified, automatically commit and push the changes to `origin/main` (and the standalone Godot repo remote if configured) before proceeding to the next step.
 - **Autonomy:** Resolve ordinary engineering issues independently; install required free/open-source CLI tooling when needed; ask the user only for permissions, credentials, paid services, destructive changes, or genuine product decisions.
 
 ## 4. Verified Local Toolchain

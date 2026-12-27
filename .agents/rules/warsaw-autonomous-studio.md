@@ -11,4 +11,4 @@ All work on Warsaw (`WarsawGodot4/`) must follow the persistent studio mandate i
 3. **Player-Initiated Combat Invariant:** Wilhelm must initiate every combat encounter. Route all NPC offensive retaliation through `CombatInitiationGate`.
 4. **No Unverified Claims:** Run `node WarsawGodot4/tools/verify_pipeline.mjs` (or Godot 4.8 headless tests + soak benchmark) before reporting completion. Report actual measured metrics and never label placeholder primitives as realistic final assets.
 5. **Preserve Existing Builds:** Keep `WarsawGodot4/` playable at all times and preserve the legacy web build in `src/`/`index.html`.
-6. **Commit & Push Every Verified Step:** Always commit and push verified milestone changes to `origin/main` before moving to the next phase.
+6. **Gameplay Capture + Commit & Push Every Verified Step:** Before committing and pushing any verified milestone, render and show a fresh Godot 4.8 Forward+ gameplay capture, then commit and push to `origin/main` before moving to the next phase.
